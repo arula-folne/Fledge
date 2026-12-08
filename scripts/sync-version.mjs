@@ -78,6 +78,23 @@ function replaceCargoVersion(rel) {
 replaceCargoVersion('crates/fledge-core/Cargo.toml')
 replaceCargoVersion('apps/desktop/src-tauri/Cargo.toml')
 
+// cargo を走らせるまで古いままだと、コミットした lock と実ビルドがずれる
+const cargoLockPath = path.join(root, 'Cargo.lock')
+const cargoLock = fs.readFileSync(cargoLockPath, 'utf8')
+let cargoLockNext = cargoLock
+for (const name of ['fledge-core', 'fledge-desktop']) {
+  cargoLockNext = cargoLockNext.replace(
+    new RegExp(`(name = "${name}"\\r?\\nversion = ")[^"]+(")`),
+    `$1${semver}$2`,
+  )
+}
+if (cargoLockNext === cargoLock) {
+  console.log(`skip Cargo.lock (already ${semver})`)
+} else {
+  fs.writeFileSync(cargoLockPath, cargoLockNext)
+  console.log(`updated Cargo.lock -> ${semver}`)
+}
+
 const tauriConfPath = path.join(root, 'apps/desktop/src-tauri/tauri.conf.json')
 const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'))
 if (tauriConf.version === semver) {
@@ -122,4 +139,5 @@ if (specNext !== spec) {
 
 console.log('')
 console.log(`Synced to ${label} / package.json: ${semver}.`)
-console.log('news/news.ja.json と apps/desktop/resources/news.ja.json は手動で更新してください。')
+console.log('news/news.ja.json と apps/desktop/resources/news.ja.json、RELEASE_NOTES.md は手動で更新し、')
+console.log('`pnpm release:check` が通ることを確認してください。')

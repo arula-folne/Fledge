@@ -181,7 +181,7 @@ export function InstallOnboardingFlowDialog({
           <div className="flex flex-col items-center gap-3 text-center">
             <h2
               id={titleId}
-              className="text-3xl font-bold tracking-tight text-[var(--color-text)] drop-shadow-sm sm:text-4xl"
+              className="text-3xl font-medium tracking-tight text-[var(--color-text)] drop-shadow-sm sm:text-4xl"
             >
               Welcome to Fledge !
             </h2>
@@ -192,8 +192,8 @@ export function InstallOnboardingFlowDialog({
         )
       case 'terms':
         return (
-          <div className="mx-auto max-h-[min(60vh,28rem)] max-w-2xl space-y-3 overflow-y-auto text-left text-sm leading-relaxed text-[var(--color-text)]">
-            <h2 id={titleId} className="text-center text-xl font-semibold text-[var(--color-text)]">
+          <div className="mx-auto max-h-[min(calc(60*var(--ui-vh)),28rem)] max-w-2xl space-y-3 overflow-y-auto text-left text-sm leading-relaxed text-[var(--color-text)]">
+            <h2 id={titleId} className="text-center text-xl font-medium text-[var(--color-text)]">
               {t('onboarding.termsTitle')}
             </h2>
             {t('onboarding.termsBody')
@@ -217,7 +217,7 @@ export function InstallOnboardingFlowDialog({
       case 'tutorial-offer':
         return (
           <div className="flex max-w-md flex-col items-center gap-3 text-center">
-            <h2 id={titleId} className="text-2xl font-semibold text-[var(--color-text)]">
+            <h2 id={titleId} className="text-2xl font-medium text-[var(--color-text)]">
               {t('onboarding.tutorialOfferTitle')}
             </h2>
             <p className="text-sm leading-relaxed text-[var(--color-text-muted)]">

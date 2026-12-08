@@ -2,7 +2,7 @@
   "name": "fledge",
   "private": true,
   "type": "module",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "description": "軽快・モダンな UI と使い勝手を重視した Minecraft ランチャー（設定検索・チュートリアル・インスタンス版変更対応）",
   "license": "GPL-3.0",
   "author": "folne",
@@ -12,6 +12,8 @@
   },
   "scripts": {
     "version:sync": "node scripts/sync-version.mjs",
+    "release:check": "node scripts/release-check.mjs",
+    "release": "node scripts/release.mjs",
     "dev": "pnpm --filter @fledge/desktop dev",
     "build": "pnpm --filter @fledge/shared build && pnpm --filter @fledge/i18n build && pnpm --filter @fledge/desktop build",
     "tauri:build": "pnpm --filter @fledge/desktop tauri:build",

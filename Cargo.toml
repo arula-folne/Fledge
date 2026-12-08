@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/fledge-core",
+  "crates/modrinth-sandbox",
   "apps/desktop/src-tauri",
 ]
 
@@ -32,3 +33,14 @@ futures-util = "0.3"
 hex = "0.4"
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+
+# `pnpm dev` でも JSON / zip / ハッシュ / 画像 / TLS を実用速度で動かす。
+# 依存は初回だけ最適化ビルドされ、以降は自前 crate の差分ビルドのみ。
+# opt-level > 0 だと既定で crate 内 ThinLTO が掛かり、差分ビルドで `.llvm.*` 記号が
+# 未解決になってリンクに失敗することがある（LNK2019）。dev では LTO を切る。
+[profile.dev]
+opt-level = 1
+lto = "off"
+
+[profile.dev.package."*"]
+opt-level = 3

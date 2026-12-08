@@ -126,7 +126,7 @@ export function InstanceLogConsole({ instanceId, files, onOpenFolder, onRefreshL
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch">
       <aside className="flex shrink-0 flex-col gap-2 lg:h-full lg:w-52">
-        <div className="px-0.5 text-[11px] font-semibold tracking-wide text-[var(--color-text-muted)] uppercase">
+        <div className="px-0.5 text-[11px] font-medium tracking-wide text-[var(--color-text-muted)] uppercase">
           {t('library.logsFiles')}
         </div>
         <div className="flex gap-1.5 overflow-x-auto pb-1 lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-y-auto lg:overflow-x-hidden lg:pb-0">
@@ -148,11 +148,13 @@ export function InstanceLogConsole({ instanceId, files, onOpenFolder, onRefreshL
                     : 'border-[var(--color-border)] bg-[var(--color-surface)]/60 hover:border-[var(--color-accent)]/35 hover:bg-[var(--color-hover)]',
                 ].join(' ')}
               >
-                <span className="flex items-center gap-1.5 truncate text-xs font-semibold text-[var(--color-text)]">
+                <span className="flex items-center gap-1.5 truncate text-xs font-medium text-[var(--color-text)]">
                   {live ? (
                     <IconCircleFilled
                       size={8}
-                      className={active ? 'text-[var(--color-success)]' : 'text-[var(--color-text-muted)]'}
+                      className={
+                        active ? 'text-[var(--color-success)]' : 'text-[var(--color-text-muted)]'
+                      }
                     />
                   ) : null}
                   <span className="truncate">{file.name}</span>
@@ -175,11 +177,11 @@ export function InstanceLogConsole({ instanceId, files, onOpenFolder, onRefreshL
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="truncate text-sm font-semibold text-[var(--color-text)]">
+                <h3 className="truncate text-sm font-medium text-[var(--color-text)]">
                   {selected ?? t('library.tab.logs')}
                 </h3>
                 {isLive ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-success)]/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-[var(--color-success)] uppercase">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-success)]/15 px-2 py-0.5 text-[10px] font-medium tracking-wide text-[var(--color-success)] uppercase">
                     <IconCircleFilled size={6} className="animate-pulse" />
                     {t('library.logsLive')}
                   </span>
@@ -203,7 +205,11 @@ export function InstanceLogConsole({ instanceId, files, onOpenFolder, onRefreshL
                 onRefreshList()
               }}
             >
-              <IconRefresh size={16} stroke={1.75} className={logQuery.isFetching ? 'animate-spin' : ''} />
+              <IconRefresh
+                size={16}
+                stroke={1.75}
+                className={logQuery.isFetching ? 'animate-spin' : ''}
+              />
               {t('library.logsRefresh')}
             </Button>
             <Button variant="secondary" onClick={() => void copyLog()} disabled={!text}>
@@ -270,13 +276,7 @@ export function InstanceLogConsole({ instanceId, files, onOpenFolder, onRefreshL
   )
 }
 
-function EmptyState({
-  children,
-  onOpenFolder,
-}: {
-  children: ReactNode
-  onOpenFolder: () => void
-}) {
+function EmptyState({ children, onOpenFolder }: { children: ReactNode; onOpenFolder: () => void }) {
   const { t } = useTranslation()
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-4 rounded-[var(--radius-lg)] border border-dashed border-[var(--color-border)] bg-[var(--color-surface)]/50 px-6 py-10 text-center">

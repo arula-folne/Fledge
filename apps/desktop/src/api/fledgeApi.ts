@@ -6,6 +6,7 @@ import type {
   AppStartupInfo,
   ContentCategory,
   ContentCategoryTag,
+  ContentLoaderTag,
   ContentCreateInstanceRequest,
   ContentInstallRequest,
   ContentLoaderFilter,
@@ -67,24 +68,28 @@ export type FledgeApi = {
     openFolder: (id: string) => Promise<void>
     openSubfolder: (
       id: string,
-      subfolder: 'mods' | 'resourcepacks' | 'shaderpacks' | 'saves' | 'logs' | 'screenshots' | 'plugins',
+      subfolder:
+        'mods' | 'resourcepacks' | 'shaderpacks' | 'saves' | 'logs' | 'screenshots' | 'plugins',
     ) => Promise<void>
     getIcon: (id: string) => Promise<string | null>
   }
   content: {
     providers: () => Promise<
       Array<{
-        id: 'modrinth' | 'folne' | 'local'
+        id: 'modrinth' | 'folne' | 'curseforge' | 'all' | 'local'
         name: string
         available: boolean
         unavailableReasonKey?: string
       }>
     >
     search: (query: ContentSearchQuery) => Promise<ContentSearchResult>
-    getProject: (projectId: string, provider?: 'modrinth' | 'folne') => Promise<ContentProjectPage>
+    getProject: (
+      projectId: string,
+      provider?: 'modrinth' | 'folne' | 'curseforge',
+    ) => Promise<ContentProjectPage>
     listVersions: (input: {
       projectId: string
-      provider?: 'modrinth' | 'folne'
+      provider?: 'modrinth' | 'folne' | 'curseforge'
       gameVersion?: string
       loaders?: ContentLoaderFilter[]
     }) => Promise<ContentVersion[]>
@@ -98,10 +103,7 @@ export type FledgeApi = {
     setEnabled: (instanceId: string, entryId: string, enabled: boolean) => Promise<InstalledContent>
     remove: (instanceId: string, entryId: string) => Promise<void>
     checkUpdates: (instanceId: string) => Promise<InstalledContent[]>
-    listMedia: (
-      instanceId: string,
-      kind: 'screenshots' | 'logs',
-    ) => Promise<ContentMediaItem[]>
+    listMedia: (instanceId: string, kind: 'screenshots' | 'logs') => Promise<ContentMediaItem[]>
     deleteMedia: (instanceId: string, kind: 'screenshots', fileName: string) => Promise<void>
     copyScreenshot: (instanceId: string, fileName: string) => Promise<void>
     /** 共有読み込みで data URL を返す（ゲーム起動中の閲覧用） */
@@ -111,6 +113,7 @@ export type FledgeApi = {
       fileName: string,
     ) => Promise<{ name: string; text: string; truncated: boolean }>
     listCategoryTags: () => Promise<ContentCategoryTag[]>
+    listLoaderTags: () => Promise<ContentLoaderTag[]>
     createInstance: (req: ContentCreateInstanceRequest) => Promise<InstanceProfile>
     pickMrpack: () => Promise<string | null>
     importMrpack: () => Promise<InstanceProfile | null>
@@ -153,6 +156,8 @@ export type FledgeApi = {
     /** 絶対パス（UI 側で convertFileSrc） */
     resolvePath: (id: string) => Promise<string | null>
     resolveThumbPath: (id: string, model: SkinModel) => Promise<string | null>
+    /** 端末保存のお気に入りをトグル。追加時は name を渡す。返り値は更新後のスキン一覧 */
+    toggleFavorite: (input: { id: string; name?: string }) => Promise<SkinEntry[]>
   }
   /** 公式プロフィール上の所持マントのみ */
   capes: {
@@ -184,10 +189,7 @@ export type FledgeApi = {
       loader: Loader
       force?: boolean
     }) => Promise<LoaderGameVersionListResult>
-    refresh: (opts?: {
-      target?: 'minecraft' | Loader
-      minecraftVersion?: string
-    }) => Promise<void>
+    refresh: (opts?: { target?: 'minecraft' | Loader; minecraftVersion?: string }) => Promise<void>
   }
   news: {
     list: (opts?: { force?: boolean }) => Promise<NewsItem[]>
@@ -202,10 +204,7 @@ export type FledgeApi = {
     >
   }
   updater: {
-    check: (
-      channel?: UpdateChannel,
-      opts?: { force?: boolean },
-    ) => Promise<UpdateCheckResult>
+    check: (channel?: UpdateChannel, opts?: { force?: boolean }) => Promise<UpdateCheckResult>
     apply: (channel?: UpdateChannel) => Promise<void>
   }
   cache: {

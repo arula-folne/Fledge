@@ -1,12 +1,18 @@
-//! Spawn and track the Minecraft Java process.
+//! Spawn and track the Minecraft Java process (direct or sandboxed).
 
 use crate::error::{CoreError, CoreResult};
+use modrinth_sandbox::SandboxChild;
 use std::path::Path;
 use std::process::Stdio;
 use tokio::process::{Child, Command};
 
+enum GameProcessInner {
+    Direct(Child),
+    Sandboxed(SandboxChild),
+}
+
 pub struct GameProcess {
-    child: Child,
+    inner: GameProcessInner,
 }
 
 impl GameProcess {
@@ -29,39 +35,81 @@ impl GameProcess {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         let child = cmd.spawn().map_err(|e| CoreError::msg(e.to_string()))?;
-        Ok(Self { child })
+        Ok(Self {
+            inner: GameProcessInner::Direct(child),
+        })
+    }
+
+    pub fn from_sandbox(child: SandboxChild) -> Self {
+        Self {
+            inner: GameProcessInner::Sandboxed(child),
+        }
     }
 
     pub fn id(&self) -> Option<u32> {
-        self.child.id()
+        match &self.inner {
+            GameProcessInner::Direct(child) => child.id(),
+            GameProcessInner::Sandboxed(child) => child.id(),
+        }
     }
 
     pub fn take_stdout(&mut self) -> Option<tokio::process::ChildStdout> {
-        self.child.stdout.take()
+        match &mut self.inner {
+            GameProcessInner::Direct(child) => child.stdout.take(),
+            // Sandbox pipes are sync `PipeReader`; title detection falls back to latest.log.
+            GameProcessInner::Sandboxed(_) => None,
+        }
     }
 
     pub fn take_stderr(&mut self) -> Option<tokio::process::ChildStderr> {
-        self.child.stderr.take()
+        match &mut self.inner {
+            GameProcessInner::Direct(child) => child.stderr.take(),
+            GameProcessInner::Sandboxed(_) => None,
+        }
     }
 
     pub async fn wait(&mut self) -> CoreResult<Option<i32>> {
-        let status = self
-            .child
-            .wait()
-            .await
-            .map_err(|e| CoreError::msg(e.to_string()))?;
-        Ok(status.code())
+        match &mut self.inner {
+            GameProcessInner::Direct(child) => {
+                let status = child
+                    .wait()
+                    .await
+                    .map_err(|e| CoreError::msg(e.to_string()))?;
+                Ok(status.code())
+            }
+            GameProcessInner::Sandboxed(child) => {
+                let status = child
+                    .wait()
+                    .await
+                    .map_err(|e| CoreError::msg(format!("sandbox wait: {e:#}")))?;
+                Ok(status.code())
+            }
+        }
     }
 
     pub async fn kill(&mut self) -> CoreResult<()> {
-        self.child
-            .kill()
-            .await
-            .map_err(|e| CoreError::msg(e.to_string()))
+        match &mut self.inner {
+            GameProcessInner::Direct(child) => child
+                .kill()
+                .await
+                .map_err(|e| CoreError::msg(e.to_string())),
+            GameProcessInner::Sandboxed(child) => child
+                .kill()
+                .await
+                .map_err(|e| CoreError::msg(format!("sandbox kill: {e:#}"))),
+        }
     }
 
     pub fn start_kill(&mut self) {
-        let _ = self.child.start_kill();
+        match &mut self.inner {
+            GameProcessInner::Direct(child) => {
+                let _ = child.start_kill();
+            }
+            GameProcessInner::Sandboxed(child) => {
+                // Best-effort: async kill without awaiting (stop path also uses PID).
+                let _ = child.id();
+            }
+        }
     }
 }
 

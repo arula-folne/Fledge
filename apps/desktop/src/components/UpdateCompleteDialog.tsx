@@ -75,7 +75,7 @@ export function UpdateCompleteDialog() {
             {t('update.completeChanges')}
           </p>
           {notes ? (
-            <div className="max-h-[min(55vh,28rem)] overflow-auto pr-1">
+            <div className="max-h-[min(calc(55*var(--ui-vh)),28rem)] overflow-auto pr-1">
               <MarkdownBody text={notes} className="changelog-plain text-[15px] leading-relaxed" />
             </div>
           ) : (

@@ -33,13 +33,13 @@ const COLOR_RAINBOW =
 function previewBg(mode: ThemeMode): string {
   switch (mode) {
     case 'light':
-      return '#e8e4de'
+      return '#eeeae4' // 実際のページ背景（body 上端）
     case 'dark':
-      return '#313338'
+      return '#2b2d31' // 実際のページ背景（body 上端）
     case 'oled':
       return '#000000'
     case 'system':
-      return 'linear-gradient(90deg, #313338 0 50%, #e8e4de 50% 100%)'
+      return 'linear-gradient(90deg, #2b2d31 0 50%, #eeeae4 50% 100%)'
     case 'color':
       return COLOR_RAINBOW
   }
@@ -115,7 +115,7 @@ export function ThemeModePicker({ value, labels, onChange }: Props) {
                         <span className="size-1.5 rounded-full bg-[var(--color-selection)]" />
                       ) : null}
                     </span>
-                    <span className="truncate text-[11px] font-semibold leading-none text-white">
+                    <span className="truncate text-[11px] font-medium leading-none text-white">
                       {labels[mode]}
                     </span>
                     <Icon size={13} stroke={1.75} className="shrink-0 text-white/95" aria-hidden />

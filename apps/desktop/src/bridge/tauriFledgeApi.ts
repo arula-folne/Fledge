@@ -62,8 +62,7 @@ export function createTauriFledgeApi(): FledgeApi {
       duplicate: (id) => call(IPC.instancesDuplicate, id),
       remove: (id) => call(IPC.instancesRemove, id),
       openFolder: (id) => call(IPC.instancesOpenFolder, id),
-      openSubfolder: (id, subfolder) =>
-        call(IPC.instancesOpenSubfolder, packArgs(id, subfolder)),
+      openSubfolder: (id, subfolder) => call(IPC.instancesOpenSubfolder, packArgs(id, subfolder)),
       getIcon: (id) => call(IPC.instancesGetIcon, id),
     },
     content: {
@@ -78,8 +77,7 @@ export function createTauriFledgeApi(): FledgeApi {
         call(IPC.contentListInstalled, packArgs(instanceId, category)),
       setEnabled: (instanceId, entryId, enabled) =>
         call(IPC.contentSetEnabled, packArgs(instanceId, entryId, enabled)),
-      remove: (instanceId, entryId) =>
-        call(IPC.contentRemove, packArgs(instanceId, entryId)),
+      remove: (instanceId, entryId) => call(IPC.contentRemove, packArgs(instanceId, entryId)),
       checkUpdates: (instanceId) => call(IPC.contentCheckUpdates, instanceId),
       listMedia: (instanceId, kind) => call(IPC.contentListMedia, packArgs(instanceId, kind)),
       deleteMedia: (instanceId, kind, fileName) =>
@@ -88,9 +86,9 @@ export function createTauriFledgeApi(): FledgeApi {
         call(IPC.contentCopyScreenshot, packArgs(instanceId, fileName)),
       readScreenshot: (instanceId, fileName) =>
         call(IPC.contentReadScreenshot, packArgs(instanceId, fileName)),
-      readLog: (instanceId, fileName) =>
-        call(IPC.contentReadLog, packArgs(instanceId, fileName)),
+      readLog: (instanceId, fileName) => call(IPC.contentReadLog, packArgs(instanceId, fileName)),
       listCategoryTags: () => call(IPC.contentListCategoryTags),
+      listLoaderTags: () => call(IPC.contentListLoaderTags),
       createInstance: (req) => call(IPC.contentCreateInstance, req),
       pickMrpack: () => call(IPC.contentPickMrpack),
       importMrpack: () => call(IPC.contentImportMrpack),
@@ -115,9 +113,9 @@ export function createTauriFledgeApi(): FledgeApi {
       select: (input) => call(IPC.skinsSelect, input),
       getDataUrl: (id) => call(IPC.skinsGetData, id),
       getThumb: (id, model) => call(IPC.skinsGetThumb, packArgs(id, model)),
-      saveThumb: (id, model, dataUrl) =>
-        call(IPC.skinsSaveThumb, packArgs(id, model, dataUrl)),
+      saveThumb: (id, model, dataUrl) => call(IPC.skinsSaveThumb, packArgs(id, model, dataUrl)),
       resolvePath: (id) => call(IPC.skinsResolvePath, id),
+      toggleFavorite: (input) => call(IPC.skinsToggleFavorite, input),
       resolveThumbPath: (id, model) => call(IPC.skinsResolveThumbPath, packArgs(id, model)),
     },
     capes: {

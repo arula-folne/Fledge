@@ -1,0 +1,20 @@
+---
+description: ブラウザ UI プレビューは開発専用。製品リリースに含めない
+alwaysApply: true
+---
+
+# ブラウザプレビューは開発専用
+
+`apps/desktop/src/bridge/browserPreviewFledgeApi.ts` は **Vite DEV + ブラウザ** だけで UI を確認するためのモックです。
+
+## 必須
+
+- **製品版（`pnpm tauri:build` / GitHub Latest リリース / Ver.x.y.z 配布）には載せない。**
+- 本番エントリからは **`import.meta.env.DEV` ガード付き dynamic import** だけ経由する（静的 `import` で本番バンドルに取り込まない）。
+- リリース作業・バージョン上げ・インストーラ作成の指示では、このモックを有効化・同梱・宣伝しない。
+- Tauri 実行時は常に本物の `tauriFledgeApi` を使う。モックで製品 IPC を置き換えない。
+
+## エージェントの確認には使わない
+
+- 見た目・動作の確認は開発版アプリ本体（`pnpm dev` = `tauri dev`、「Fledge Dev」ウィンドウ）で行う。
+- Cursor のブラウザなどで `http://localhost:1420` を開いて確認・参考にしない（モックの表示を根拠にしない）。

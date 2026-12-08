@@ -1,0 +1,17 @@
+---
+description: UI サイズ（CSS zoom）配下での座標・単位の扱い
+globs: apps/desktop/src/**/*.{ts,tsx,css}
+alwaysApply: false
+---
+
+# UI サイズ（CSS zoom）で位置がズレないようにする
+
+タイトルバー以外は `#fledge-ui-scale-root` に CSS `zoom`（コンパクト 0.85 / ノーマル 1 / ラージ 1.1 / ワイド 1.25 の比）が掛かる。ノーマルでは 1 倍なので、見た目だけ確認するとズレに気づけない。
+
+- `getBoundingClientRect` / `clientX` / `clientY` / `window.innerWidth` / `innerHeight` は**見た目（viewport）の px**。`position: fixed` の `left` / `top`、`width` / `height`、`transform` は **zoom 倍されるローカル px**。そのまま混ぜない。
+  - 矩形は `getLocalRect(el)`、画面サイズは `getLocalViewport()`、単発の値は `viewportToLocalPx()`（いずれも `components/layout/fledgeUiScaleRoot.ts`）を通す。
+  - ドラッグ量や比率だけで完結する計算（スライダーの割合など、全部が見た目 px）は変換不要。
+- `vh` / `vw` も zoom 倍される。ビューポート比で大きさを決めるときは `100vh` ではなく `calc(100*var(--ui-vh))`（`--ui-vw` も同様）を使う。
+- メディアクエリ（`@media(max-height:…)`）は zoom を見ない。低い画面の判定は `ui-short:` バリアント（`data-ui-short`、zoom 後の高さ基準）を使う。
+- 絶対配置のドロップダウンはスクロール領域で切れるので、下に収まらなければ上向きに開く（`Select` 参照）。
+- 確認は Tauri 開発版で、ノーマル以外（特にワイドとコンパクト）に切り替えて行う。確認後は UI サイズを元に戻す。

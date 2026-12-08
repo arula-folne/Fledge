@@ -1,0 +1,41 @@
+---
+description: Fledge の正規版リリースは pnpm release だけで行う（手動の gh release / タグ操作は禁止）
+alwaysApply: true
+---
+
+# Fledge リリース手順（必須・どのモデルでも同じ）
+
+リリース＝「インストーラ付きの新版を GitHub Latest に出し、全員がアプリ内更新で上がれる状態にする」こと。
+手順を飛ばさない・入れ替えない。どこかで失敗したら先へ進まず、原因を直してやり直す。
+
+## 手順
+
+1. `packages/shared/src/version.ts` の `APP_VERSION` だけを編集し、**現在の Latest より大きい `X.Y.Z`** にする（接尾辞なし）
+2. `pnpm version:sync`（package.json / Cargo.toml / Cargo.lock / tauri.conf / Rust の APP_VERSION / README / spec を同期）
+3. お知らせ: `news/news.ja.json` の先頭に `id: "vX.Y.Z"`・タイトルに `Ver.X.Y.Z` のエントリを追加し、`apps/desktop/resources/news.ja.json` へ**ファイルごとコピー**
+4. `RELEASE_NOTES.md` を新版の内容に書き換える（1 行目は `**Fledge Ver.X.Y.Z**` のみ）
+5. `pnpm release:check` → エラー 0 になるまで直す
+6. コミット（`Ver.X.Y.Z: 要約`）して作業ツリーをクリーンにする
+7. `pnpm release` → main push・CI と同じ検証・タグ push・CI 完了待ち・Latest 検証まで自動で行う。
+   **`✔ Fledge Ver.X.Y.Z is live.` が出るまで完了扱いにしない**
+8. folneweb 同期と push（`fledge-release-sync-folneweb.mdc`）
+
+## 禁止
+
+- `gh release create` / `upload` / `edit` を手で実行する（リリースを作るのは CI だけ）
+- 手で `git tag` / `git push --tags` する（`pnpm release` に任せる）
+- 公開済みの版のインストーラ差し替え・同じ版番号での出し直し（その版を入れた人には二度と届かない）。直すときは次のパッチ版
+- `release:check`・検証ビルド・CI のエラーを無視する、チェックやテストを弱めて通す
+- `version.ts` 以外の版番号を手で書き換える
+
+## 失敗したとき
+
+- `pnpm release` が「failed before vX.Y.Z was published」で止まった → 誰にも配られていない。原因を直してコミットし `pnpm release --retag`
+- 「failed after vX.Y.Z was published」→ その版番号は使用済み。次のパッチ版で手順 1 からやり直す
+- 不安なときは `pnpm release --dry-run`（push・タグ作成なしで 1〜3 の検証だけ）
+
+## 仕組み（壊さないこと）
+
+- 版のずれはビルドで止まる（`apps/desktop/src-tauri/build.rs`、`crates/fledge-core/src/updater/version.rs` の const assert）
+- CI（`.github/workflows/release.yml`）は `release-check --ci`・本体 exe の FileVersion 照合・公開済み版の差し替え拒否・Latest 検証を行う
+- アプリ内更新は、インストール後の本体 FileVersion が新版になったかで成否を判定し、失敗時は最大 3 回やり直す（`updater/apply.rs`、`windows/hooks.nsh`）。それでも駄目なら旧版を起動し、再試行を案内する

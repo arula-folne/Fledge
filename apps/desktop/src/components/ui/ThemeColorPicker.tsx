@@ -1,9 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { IconChevronRight, IconDice, IconPalette } from '@tabler/icons-react'
+import { IconChevronRight, IconDice, IconMoon, IconPalette, IconSun } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import {
   applyThemeColor,
   contrastTextOnColor,
+  STANDARD_THEME_COLORS,
   type ThemeColorPair,
 } from '../../styles/theme'
 import { Dialog } from './Dialog'
@@ -21,8 +22,8 @@ type Props = {
 
 const HUE_STEPS = 12
 const LIGHT_STEPS = [92, 78, 64, 48, 34, 22] as const
-const FALLBACK_BASE = { r: 255, g: 255, b: 255 }
-const FALLBACK_ACCENT = { r: 91, g: 164, b: 217 }
+const FALLBACK_BASE = { ...STANDARD_THEME_COLORS.light.pageBg }
+const FALLBACK_ACCENT = { ...STANDARD_THEME_COLORS.light.accent }
 
 function clampByte(n: number): number {
   if (!Number.isFinite(n)) return 0
@@ -93,9 +94,37 @@ function buildGradientGrid(): ThemeColor[] {
 
 const GRADIENT_GRID = buildGradientGrid()
 
-/** ベース / アクセントのプリセット（見た目で分かる組み合わせ） */
-const COLOR_PAIR_PRESETS: ReadonlyArray<{ id: string; base: ThemeColor; accent: ThemeColor }> = [
-  { id: 'snow-sky', base: { r: 255, g: 255, b: 255 }, accent: { r: 91, g: 164, b: 217 } },
+type ColorPairPreset = {
+  id: string
+  base: ThemeColor
+  accent: ThemeColor
+  /** 標準ライト／ダーク相当。ラベル付きで区別する */
+  mode?: 'light' | 'dark'
+}
+
+/** 標準ライト／ダーク（実際のページ背景 + アクセント） */
+const THEME_MODE_PRESETS: ReadonlyArray<ColorPairPreset> = [
+  {
+    id: 'theme-light',
+    mode: 'light',
+    base: { ...STANDARD_THEME_COLORS.light.pageBg },
+    accent: { ...STANDARD_THEME_COLORS.light.accent },
+  },
+  {
+    id: 'theme-dark',
+    mode: 'dark',
+    base: { ...STANDARD_THEME_COLORS.dark.pageBg },
+    accent: { ...STANDARD_THEME_COLORS.dark.accent },
+  },
+]
+
+/** その他の組み合わせプリセット */
+const COLOR_PAIR_PRESETS: ReadonlyArray<ColorPairPreset> = [
+  {
+    id: 'snow-sky',
+    base: { r: 255, g: 255, b: 255 },
+    accent: { ...STANDARD_THEME_COLORS.light.accent },
+  },
   { id: 'paper-coral', base: { r: 248, g: 246, b: 242 }, accent: { r: 232, g: 112, b: 96 } },
   { id: 'mist-mint', base: { r: 236, g: 242, b: 238 }, accent: { r: 64, g: 168, b: 132 } },
   { id: 'cream-amber', base: { r: 250, g: 244, b: 230 }, accent: { r: 214, g: 148, b: 48 } },
@@ -103,6 +132,27 @@ const COLOR_PAIR_PRESETS: ReadonlyArray<{ id: string; base: ThemeColor; accent: 
   { id: 'slate-blurple', base: { r: 30, g: 31, b: 34 }, accent: { r: 88, g: 101, b: 242 } },
   { id: 'charcoal-cyan', base: { r: 24, g: 28, b: 32 }, accent: { r: 64, g: 196, b: 210 } },
   { id: 'ink-rose', base: { r: 18, g: 18, b: 22 }, accent: { r: 232, g: 112, b: 152 } },
+]
+
+type SolidColorPreset = {
+  id: string
+  color: ThemeColor
+  /** 標準ライト／ダークのベース色 */
+  mode?: 'light' | 'dark'
+}
+
+/** 単色プリセット（いま編集中のベース／アクセントへ適用） */
+const SOLID_COLOR_PRESETS: ReadonlyArray<SolidColorPreset> = [
+  { id: 'solid-light', mode: 'light', color: { ...STANDARD_THEME_COLORS.light.pageBg } },
+  { id: 'solid-dark', mode: 'dark', color: { ...STANDARD_THEME_COLORS.dark.pageBg } },
+  { id: 'solid-surface-light', color: { ...STANDARD_THEME_COLORS.light.surface } },
+  { id: 'solid-surface-dark', color: { ...STANDARD_THEME_COLORS.dark.surface } },
+  { id: 'solid-token-light', color: { ...STANDARD_THEME_COLORS.light.bg } },
+  { id: 'solid-token-dark', color: { ...STANDARD_THEME_COLORS.dark.bg } },
+  { id: 'solid-white', color: { r: 255, g: 255, b: 255 } },
+  { id: 'solid-oled', color: { ...STANDARD_THEME_COLORS.oled.pageBg } },
+  { id: 'solid-accent', color: { ...STANDARD_THEME_COLORS.light.accent } },
+  { id: 'solid-accent-oled', color: { ...STANDARD_THEME_COLORS.oled.accent } },
 ]
 
 function sameColor(a: ThemeColor, b: ThemeColor): boolean {
@@ -210,8 +260,10 @@ function ThemeColorPreview({ pair, role, onSelectRole }: PreviewProps) {
         <button
           type="button"
           className={[
-            'inline-flex rounded-[5px] px-1.5 py-0.5 text-[8px] font-semibold',
-            accentSelected ? 'outline outline-1 outline-offset-1 outline-[var(--color-selection)]' : '',
+            'inline-flex rounded-[5px] px-1.5 py-0.5 text-[8px] font-medium',
+            accentSelected
+              ? 'outline outline-1 outline-offset-1 outline-[var(--color-selection)]'
+              : '',
           ].join(' ')}
           style={{ background: accent, color: onAccent }}
           aria-pressed={accentSelected}
@@ -270,15 +322,18 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
 
   const rangeRef = (ch: 'r' | 'g' | 'b') =>
     ch === 'r' ? rangeRRef : ch === 'g' ? rangeGRef : rangeBRef
-  const rgbTextRef = (ch: 'r' | 'g' | 'b') => (ch === 'r' ? rgbRRef : ch === 'g' ? rgbGRef : rgbBRef)
+  const rgbTextRef = (ch: 'r' | 'g' | 'b') =>
+    ch === 'r' ? rgbRRef : ch === 'g' ? rgbGRef : rgbBRef
 
-  const activeColor = (pair: ThemeColorPair, r: ColorRole) => (r === 'base' ? pair.base : pair.accent)
+  const activeColor = (pair: ThemeColorPair, r: ColorRole) =>
+    r === 'base' ? pair.base : pair.accent
 
   const syncInputs = useCallback((pair: ThemeColorPair, r: ColorRole) => {
     const c = activeColor(pair, r)
     const hex = toHex(c)
     if (hexRef.current && document.activeElement !== hexRef.current) hexRef.current.value = hex
-    if (nativeRef.current && document.activeElement !== nativeRef.current) nativeRef.current.value = hex
+    if (nativeRef.current && document.activeElement !== nativeRef.current)
+      nativeRef.current.value = hex
     for (const ch of ['r', 'g', 'b'] as const) {
       const range = rangeRef(ch).current
       if (range && document.activeElement !== range) range.value = String(c[ch])
@@ -328,9 +383,12 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
     [],
   )
 
-  const withRoleColor = useCallback((pair: ThemeColorPair, r: ColorRole, color: ThemeColor): ThemeColorPair => {
-    return r === 'base' ? { ...pair, base: color } : { ...pair, accent: color }
-  }, [])
+  const withRoleColor = useCallback(
+    (pair: ThemeColorPair, r: ColorRole, color: ThemeColor): ThemeColorPair => {
+      return r === 'base' ? { ...pair, base: color } : { ...pair, accent: color }
+    },
+    [],
+  )
 
   const discardPreview = useCallback(() => {
     if (previewRafRef.current) {
@@ -482,7 +540,9 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
         <IconPalette size={18} stroke={1.75} className="shrink-0 text-[var(--color-text-muted)]" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-medium text-[var(--color-text)]">{t('settings.themeColorMenu')}</h3>
+            <h3 className="text-sm font-medium text-[var(--color-text)]">
+              {t('settings.themeColorMenu')}
+            </h3>
             <span className="text-[var(--color-text-muted)]" aria-hidden>
               |
             </span>
@@ -513,7 +573,7 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
         onClose={closeMenu}
         size="lg"
         backdrop="soft"
-        panelClassName="w-[min(94vw,40rem)]"
+        panelClassName="w-[min(calc(94*var(--ui-vw)),40rem)]"
       >
         <div className="grid gap-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
           <div className="flex flex-col gap-3 sm:w-[11.5rem]">
@@ -524,8 +584,16 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
             <div className="flex flex-col items-start gap-2.5">
               {(
                 [
-                  { id: 'base' as const, label: t('settings.themeColorBase'), color: committedPair.base },
-                  { id: 'accent' as const, label: t('settings.themeColorAccent'), color: committedPair.accent },
+                  {
+                    id: 'base' as const,
+                    label: t('settings.themeColorBase'),
+                    color: committedPair.base,
+                  },
+                  {
+                    id: 'accent' as const,
+                    label: t('settings.themeColorAccent'),
+                    color: committedPair.accent,
+                  },
                 ] as const
               ).map((item) => {
                 const selected = role === item.id
@@ -549,7 +617,9 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
                       aria-hidden
                     />
                     <span className="min-w-0">
-                      <span className="block text-[11px] font-medium text-[var(--color-text)]">{item.label}</span>
+                      <span className="block text-[11px] font-medium text-[var(--color-text)]">
+                        {item.label}
+                      </span>
                       <span className="block font-mono text-[10px] tabular-nums text-[var(--color-text-muted)]">
                         {toHex(item.color)}
                       </span>
@@ -568,24 +638,40 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
               aria-label={t('settings.themeColorRandomAll')}
               onClick={randomizeAll}
             >
-              <IconDice size={15} stroke={1.6} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />
+              <IconDice
+                size={15}
+                stroke={1.6}
+                className="shrink-0 text-[var(--color-text-muted)]"
+                aria-hidden
+              />
               {t('settings.themeColorRandomAll')}
             </button>
           </div>
 
           <div className="min-w-0 space-y-3">
             <div className="space-y-1.5">
-              <p className="text-[11px] text-[var(--color-text-muted)]">{t('settings.themeColorPresets')}</p>
+              <p className="text-[11px] text-[var(--color-text-muted)]">
+                {t('settings.themeColorPresets')}
+              </p>
               <div className="flex flex-wrap gap-1.5">
-                {COLOR_PAIR_PRESETS.map((preset) => {
+                {[...THEME_MODE_PRESETS, ...COLOR_PAIR_PRESETS].map((preset) => {
                   const selected = samePair(committedPair, preset)
                   const baseHex = toHex(preset.base)
                   const accentHex = toHex(preset.accent)
+                  const modeLabel =
+                    preset.mode === 'light'
+                      ? t('settings.themeColorPreset.light')
+                      : preset.mode === 'dark'
+                        ? t('settings.themeColorPreset.dark')
+                        : null
+                  const aria = modeLabel
+                    ? modeLabel
+                    : `${t('settings.themeColorBase')} ${baseHex} / ${t('settings.themeColorAccent')} ${accentHex}`
                   return (
                     <button
                       key={preset.id}
                       type="button"
-                      aria-label={`${t('settings.themeColorBase')} ${baseHex} / ${t('settings.themeColorAccent')} ${accentHex}`}
+                      aria-label={aria}
                       aria-pressed={selected}
                       className={[
                         'inline-flex items-center gap-1 rounded-[var(--radius-sm)] border px-1.5 py-1 transition',
@@ -595,12 +681,31 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
                       ].join(' ')}
                       onClick={() => commitPair({ base: preset.base, accent: preset.accent })}
                     >
+                      {preset.mode === 'light' ? (
+                        <IconSun
+                          size={14}
+                          stroke={1.6}
+                          className="shrink-0 text-[var(--color-text-muted)]"
+                          aria-hidden
+                        />
+                      ) : null}
+                      {preset.mode === 'dark' ? (
+                        <IconMoon
+                          size={14}
+                          stroke={1.6}
+                          className="shrink-0 text-[var(--color-text-muted)]"
+                          aria-hidden
+                        />
+                      ) : null}
                       <span
                         className="size-5 shrink-0 rounded-full border border-black/15 shadow-inner"
                         style={{ background: baseHex }}
                         aria-hidden
                       />
-                      <span className="text-[10px] font-medium text-[var(--color-text-muted)]" aria-hidden>
+                      <span
+                        className="text-[10px] font-medium text-[var(--color-text-muted)]"
+                        aria-hidden
+                      >
                         /
                       </span>
                       <span
@@ -612,10 +717,67 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
                   )
                 })}
               </div>
+              <p className="pt-1 text-[11px] text-[var(--color-text-muted)]">
+                {t('settings.themeColorSolidPresets')}
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {SOLID_COLOR_PRESETS.map((preset) => {
+                  const selected = sameColor(draftActive, preset.color)
+                  const hex = toHex(preset.color)
+                  const modeLabel =
+                    preset.mode === 'light'
+                      ? t('settings.themeColorPreset.light')
+                      : preset.mode === 'dark'
+                        ? t('settings.themeColorPreset.dark')
+                        : null
+                  const aria = modeLabel
+                    ? `${t('settings.themeColorSolidPresets')} ${modeLabel}`
+                    : `${t('settings.themeColorSolidPresets')} ${hex}`
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-label={aria}
+                      aria-pressed={selected}
+                      className={[
+                        'inline-flex items-center gap-1 rounded-[var(--radius-sm)] border px-1.5 py-1 transition',
+                        selected
+                          ? 'border-[var(--color-selection)] bg-[var(--color-selection-soft)] ring-1 ring-[var(--color-selection)]/40'
+                          : 'border-[var(--color-border)] bg-[var(--color-input)] hover:bg-[var(--color-hover)]',
+                      ].join(' ')}
+                      onClick={() => commit(preset.color)}
+                    >
+                      {preset.mode === 'light' ? (
+                        <IconSun
+                          size={14}
+                          stroke={1.6}
+                          className="shrink-0 text-[var(--color-text-muted)]"
+                          aria-hidden
+                        />
+                      ) : null}
+                      {preset.mode === 'dark' ? (
+                        <IconMoon
+                          size={14}
+                          stroke={1.6}
+                          className="shrink-0 text-[var(--color-text-muted)]"
+                          aria-hidden
+                        />
+                      ) : null}
+                      <span
+                        className="size-5 shrink-0 rounded-full border border-black/15 shadow-inner"
+                        style={{ background: hex }}
+                        aria-hidden
+                      />
+                    </button>
+                  )
+                })}
+              </div>
             </div>
 
             <div className="space-y-1">
-              <p className="text-[11px] text-[var(--color-text-muted)]">{t('settings.themeColorCode')}</p>
+              <p className="text-[11px] text-[var(--color-text-muted)]">
+                {t('settings.themeColorCode')}
+              </p>
               <div className="flex items-center gap-2">
                 <input
                   ref={hexRef}
@@ -626,7 +788,8 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
                   onBlur={(e) => {
                     const next = fromHex(e.currentTarget.value)
                     if (next) commit(next)
-                    else e.currentTarget.value = toHex(activeColor(draftRef.current, roleRef.current))
+                    else
+                      e.currentTarget.value = toHex(activeColor(draftRef.current, roleRef.current))
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') e.currentTarget.blur()
@@ -668,15 +831,21 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-[11px] text-[var(--color-text-muted)]">{t('settings.themeColorPalette')}</p>
+              <p className="text-[11px] text-[var(--color-text-muted)]">
+                {t('settings.themeColorPalette')}
+              </p>
               <PaletteGrid onPreview={preview} onCommit={commit} onPreviewEnd={discardPreview} />
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-[11px] text-[var(--color-text-muted)]">{t('settings.themeColorRgb')}</p>
+              <p className="text-[11px] text-[var(--color-text-muted)]">
+                {t('settings.themeColorRgb')}
+              </p>
               {(['r', 'g', 'b'] as const).map((channel) => (
                 <label key={channel} className="flex items-center gap-2 text-xs">
-                  <span className="w-4 font-medium uppercase text-[var(--color-text-muted)]">{channel}</span>
+                  <span className="w-4 font-medium uppercase text-[var(--color-text-muted)]">
+                    {channel}
+                  </span>
                   <input
                     ref={rangeRef(channel)}
                     type="range"
@@ -698,7 +867,8 @@ export const ThemeColorPicker = memo(function ThemeColorPicker({
                     onPointerUp={() => commit(activeColor(draftRef.current, roleRef.current))}
                     onPointerCancel={() => commit(activeColor(draftRef.current, roleRef.current))}
                     onLostPointerCapture={() => {
-                      if (draggingRef.current) commit(activeColor(draftRef.current, roleRef.current))
+                      if (draggingRef.current)
+                        commit(activeColor(draftRef.current, roleRef.current))
                     }}
                   />
                   <input

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { IconBrandMinecraft, IconFileZip, IconWorldSearch } from '@tabler/icons-react'
+import type { InstanceProfile } from '@fledge/shared'
 import { fledgeApi } from '../../api/fledgeApi'
 import { Dialog } from '../../components/ui/Dialog'
 import { useInstanceCreateStore } from '../../stores/appStores'
@@ -10,13 +11,7 @@ import { InstanceWizard } from './InstanceWizard'
 
 type Source = 'choice' | 'manual'
 
-export function InstanceCreationFlow({
-  open,
-  onClose,
-}: {
-  open: boolean
-  onClose: () => void
-}) {
+export function InstanceCreationFlow({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -32,10 +27,15 @@ export function InstanceCreationFlow({
 
   const importMutation = useMutation({
     mutationFn: (filePath: string) => fledgeApi.content.importMrpackFromPath(filePath),
-    onSuccess: async (profile) => {
-      await queryClient.invalidateQueries({ queryKey: ['instances'] })
-      await queryClient.invalidateQueries({ queryKey: ['settings'] })
-      useInstanceCreateStore.getState().unmarkCreating(profile.id)
+    onSuccess: (profile) => {
+      queryClient.setQueryData<InstanceProfile[]>(['instances'], (prev) => {
+        if (!prev) return [profile]
+        if (prev.some((p) => p.id === profile.id)) return prev
+        return [...prev, profile]
+      })
+      void queryClient.invalidateQueries({ queryKey: ['instances'] })
+      void queryClient.invalidateQueries({ queryKey: ['settings'] })
+      // creating 解除は進捗イベント（instanceReady）に任せる
       void fledgeApi.launch.prepare(profile.id).catch(() => {
         /* 起動準備エラーは既存イベント表示に任せる */
       })
@@ -127,7 +127,7 @@ function SourceCard({
       className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 text-center transition hover:border-[var(--color-accent)]/50 hover:bg-[var(--color-hover)]"
     >
       <span className="text-[var(--color-accent)]">{icon}</span>
-      <span className="font-semibold">{title}</span>
+      <span className="font-medium">{title}</span>
       <span className="text-xs leading-relaxed text-[var(--color-text-muted)]">{description}</span>
     </button>
   )

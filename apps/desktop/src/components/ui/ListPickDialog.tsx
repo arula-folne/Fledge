@@ -87,7 +87,9 @@ export function ListPickDialog({
           ref={listRef}
           className={[
             'overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)]/40',
-            size === 'sm' ? 'h-[min(22rem,52vh)]' : 'h-[min(15rem,42vh)]',
+            size === 'sm'
+              ? 'h-[min(22rem,calc(52*var(--ui-vh)))]'
+              : 'h-[min(15rem,calc(42*var(--ui-vh)))]',
           ].join(' ')}
         >
           {hasItems ? (
@@ -97,7 +99,7 @@ export function ListPickDialog({
                   {group.label ? (
                     <p
                       className={[
-                        'sticky top-0 z-[1] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold tracking-wide',
+                        'sticky top-0 z-[1] bg-[var(--color-surface)] px-3 py-2 text-sm font-medium tracking-wide',
                         group.labelTone
                           ? groupLabelClass[group.labelTone]
                           : 'text-[var(--color-text-muted)]',
@@ -171,7 +173,13 @@ type FieldProps = {
   compact?: boolean
 }
 
-export function ListPickField({ label, valueLabel, disabled, onClick, compact = false }: FieldProps) {
+export function ListPickField({
+  label,
+  valueLabel,
+  disabled,
+  onClick,
+  compact = false,
+}: FieldProps) {
   return (
     <div className={['flex flex-col gap-1', compact ? 'text-xs' : 'text-sm'].join(' ')}>
       {label ? <span className="text-[var(--color-text-muted)]">{label}</span> : null}

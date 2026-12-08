@@ -1,11 +1,24 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { IconAdjustmentsHorizontal, IconSearch } from '@tabler/icons-react'
-import type { ContentCategory, ContentLoaderFilter, InstanceProfile } from '@fledge/shared'
-import { filterTagsForCategory, LoaderText, TagIcon, tagLabel } from './ContentTags'
+import type {
+  ContentCategory,
+  ContentEnvironmentFilter,
+  ContentLoaderFilter,
+  InstanceProfile,
+} from '@fledge/shared'
+import {
+  EnvironmentNamedMark,
+  filterTagsForCategory,
+  LoaderText,
+  TagIcon,
+  tagLabel,
+} from './ContentTags'
+import { useModrinthLoaderIcons } from './useModrinthLoaderIcons'
 import { useModrinthTagIcons } from './useModrinthTagIcons'
 
 const LOADERS: ContentLoaderFilter[] = ['fabric', 'forge', 'neoforge', 'quilt']
+const ENVIRONMENTS: ContentEnvironmentFilter[] = ['client', 'server']
 
 type Props = {
   /** 省略時はインスタンス版バッジを出さない（閲覧画面） */
@@ -14,10 +27,14 @@ type Props = {
   gameVersion: string
   loaders: ContentLoaderFilter[]
   tags: string[]
+  environments?: ContentEnvironmentFilter[]
   versionOptions: string[]
+  /** All 配布元など、ローダー絞り込みを出さない */
+  hideLoaders?: boolean
   onGameVersion: (next: string) => void
   onLoaders: (next: ContentLoaderFilter[]) => void
   onTags: (next: string[]) => void
+  onEnvironments?: (next: ContentEnvironmentFilter[]) => void
   onReset: () => void
 }
 
@@ -38,6 +55,7 @@ function FilterBlock({
   extra,
   compact,
   flexible,
+  flexClass,
   children,
 }: {
   title: string
@@ -46,22 +64,32 @@ function FilterBlock({
   compact?: boolean
   /** 残り高さを分け合い、本文のみスクロール */
   flexible?: boolean
+  /** flexible 時の flex 比率（例: flex-[1] max-h-[32%]） */
+  flexClass?: string
   children: ReactNode
 }) {
   return (
     <section
       className={[
         'flex min-w-0 flex-col rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-1.5',
-        compact ? 'shrink-0' : flexible ? 'min-h-0 flex-1' : 'shrink-0',
+        compact
+          ? 'shrink-0'
+          : flexible
+            ? ['min-h-0', flexClass ?? 'flex-1'].join(' ')
+            : 'shrink-0',
       ].join(' ')}
     >
-      <h4 className="mb-1 shrink-0 text-[0.85em] font-semibold tracking-wide text-[var(--color-text-muted)]">
+      <h4 className="mb-1 shrink-0 text-[0.85em] font-medium tracking-wide text-[var(--color-text-muted)]">
         {title}
       </h4>
       {extra}
       <div
         className={
-          flexible ? 'min-h-0 flex-1 overflow-y-auto pr-0.5' : compact ? '' : 'overflow-y-auto pr-0.5'
+          flexible
+            ? 'min-h-0 flex-1 overflow-y-auto pr-0.5'
+            : compact
+              ? ''
+              : 'overflow-y-auto pr-0.5'
         }
       >
         {children}
@@ -76,17 +104,23 @@ export function ContentBrowseFilters({
   gameVersion,
   loaders,
   tags,
+  environments = [],
   versionOptions,
+  hideLoaders = false,
   onGameVersion,
   onLoaders,
   onTags,
+  onEnvironments,
   onReset,
 }: Props) {
   const { t, i18n } = useTranslation()
   const [versionQuery, setVersionQuery] = useState('')
-  const showLoaders = category === 'mod' || category === 'modpack'
+  const showLoaders = !hideLoaders && (category === 'mod' || category === 'modpack')
+  const showEnvironments =
+    Boolean(onEnvironments) && (category === 'mod' || category === 'modpack' || category === 'plugin')
   const availableTags = useMemo(() => filterTagsForCategory(category), [category])
   const iconByTag = useModrinthTagIcons(category)
+  const iconByLoader = useModrinthLoaderIcons()
   const filteredVersions = useMemo(() => {
     const q = versionQuery.trim().toLowerCase()
     if (!q) return versionOptions
@@ -102,7 +136,7 @@ export function ContentBrowseFilters({
       ].join(' ')}
     >
       <div className="flex shrink-0 items-center justify-between gap-1 py-0.5">
-        <h3 className="flex items-center gap-1 text-[1.05em] font-semibold leading-none text-[var(--color-text)]">
+        <h3 className="flex items-center gap-1 text-[1.05em] font-medium leading-none text-[var(--color-text)]">
           <IconAdjustmentsHorizontal
             stroke={1.7}
             className="size-[1.15em] shrink-0 text-[var(--color-text-muted)]"
@@ -122,6 +156,7 @@ export function ContentBrowseFilters({
       <FilterBlock
         title={t('content.filter.gameVersion')}
         flexible
+        flexClass="flex-[1] max-h-[30%]"
         extra={
           <div className="relative mb-1 shrink-0">
             <IconSearch
@@ -137,7 +172,11 @@ export function ContentBrowseFilters({
           </div>
         }
       >
-        <button type="button" className={rowClass(gameVersion === '')} onClick={() => onGameVersion('')}>
+        <button
+          type="button"
+          className={rowClass(gameVersion === '')}
+          onClick={() => onGameVersion('')}
+        >
           {t('content.filter.anyVersion')}
         </button>
         {filteredVersions.map((id) => {
@@ -173,7 +212,7 @@ export function ContentBrowseFilters({
                     checked={checked}
                     onChange={() => onLoaders(toggleValue(loaders, loader))}
                   />
-                  <LoaderText loader={loader} />
+                  <LoaderText loader={loader} icon={iconByLoader.get(loader)} />
                 </label>
               )
             })}
@@ -181,23 +220,48 @@ export function ContentBrowseFilters({
         </FilterBlock>
       ) : null}
 
-      <FilterBlock title={t('content.filter.category')} flexible>
-          {availableTags.map((tag) => {
-            const checked = tags.includes(tag)
-            return (
-              <label key={tag} className={`${rowClass(checked)} cursor-pointer gap-1`}>
-                <input
-                  type="checkbox"
-                  className="mr-1 size-[1.05em] shrink-0"
-                  checked={checked}
-                  onChange={() => onTags(toggleValue(tags, tag))}
-                />
-                <TagIcon icon={iconByTag.get(tag)} className="[&_svg]:size-[1.05em]" />
-                <span className="min-w-0 truncate">{tagLabel(tag, i18n.language)}</span>
-              </label>
-            )
-          })}
+      {showEnvironments && onEnvironments ? (
+        <FilterBlock title={t('content.filter.environment')} compact>
+          <div className="flex flex-col gap-0.5">
+            {ENVIRONMENTS.map((env) => {
+              const checked = environments.includes(env)
+              return (
+                <label key={env} className={`${rowClass(checked)} cursor-pointer gap-1.5`}>
+                  <input
+                    type="checkbox"
+                    className="mr-0.5 size-[1.05em] shrink-0"
+                    checked={checked}
+                    onChange={() => onEnvironments(toggleValue(environments, env))}
+                  />
+                  <EnvironmentNamedMark kind={env} size="sm" className="min-w-0" />
+                </label>
+              )
+            })}
+          </div>
         </FilterBlock>
+      ) : null}
+
+      <FilterBlock
+        title={t('content.filter.category')}
+        flexible
+        flexClass="flex-[2.4] min-h-0"
+      >
+        {availableTags.map((tag) => {
+          const checked = tags.includes(tag)
+          return (
+            <label key={tag} className={`${rowClass(checked)} cursor-pointer gap-1`}>
+              <input
+                type="checkbox"
+                className="mr-1 size-[1.05em] shrink-0"
+                checked={checked}
+                onChange={() => onTags(toggleValue(tags, tag))}
+              />
+              <TagIcon icon={iconByTag.get(tag)} className="[&_svg]:size-[1.05em]" />
+              <span className="min-w-0 truncate">{tagLabel(tag, i18n.language)}</span>
+            </label>
+          )
+        })}
+      </FilterBlock>
     </aside>
   )
 }

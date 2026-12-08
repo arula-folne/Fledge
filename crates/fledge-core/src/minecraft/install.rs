@@ -6,10 +6,12 @@ use crate::error::{CoreError, CoreResult};
 use crate::minecraft::install_ready::{
     is_version_complete, natives_root, write_ready_record,
 };
+use crate::minecraft::meta::fetch_version_json;
 use crate::minecraft::resolve::{
     load_resolved_version, maven_path_from_name, version_json_path, ResolvedLibrary, ResolvedVersion,
 };
 use crate::progress::{EventBus, ProgressEvent};
+use crate::thread_priority::BelowNormalPriority;
 use futures_util::stream::{self, StreamExt};
 use serde_json::Value;
 use std::fs;
@@ -18,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use zip::ZipArchive;
 
-const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const ASSET_BASE: &str = "https://resources.download.minecraft.net";
 const LIB_BASE: &str = "https://libraries.minecraft.net";
 const FABRIC_PROFILE: &str =
@@ -39,8 +40,8 @@ pub struct InstallContext {
 
 impl InstallContext {
     fn file_concurrency(&self) -> usize {
-        // 背景プール専用。NIC を埋め尽くしすぎないよう上限を抑える
-        self.concurrency.max_fetch().clamp(1, 12)
+        // 実際の同時 DL 数は背景プールのゲートで制限される
+        self.concurrency.max_fetch().clamp(1, 32)
     }
 
     fn emit(&self, message_key: &str, current: f64, total: f64, status: Option<&str>) {
@@ -90,32 +91,20 @@ pub async fn install_vanilla(
     ctx: &InstallContext,
     minecraft_version: &str,
 ) -> CoreResult<String> {
-    ctx.emit("launch.install.versionList", 0.0, 1.0, Some("running"));
-    let manifest = download_json(MANIFEST_URL).await?;
-    let versions = manifest
-        .get("versions")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| CoreError::msg("invalid version manifest"))?;
-    let meta = versions
-        .iter()
-        .find(|v| v.get("id").and_then(|x| x.as_str()) == Some(minecraft_version))
-        .ok_or_else(|| CoreError::msg(format!("Version not found: {minecraft_version}")))?;
-    let url = meta
-        .get("url")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| CoreError::msg("version meta missing url"))?;
-
-    ctx.emit("launch.install.client", 0.0, 1.0, Some("running"));
-    let version_json: Value = download_json(url).await?;
-    save_version_json(&ctx.minecraft_root, minecraft_version, &version_json)?;
-
+    fetch_vanilla_version_json(ctx, minecraft_version).await?;
     let resolved = load_resolved_version(&ctx.minecraft_root, minecraft_version)?;
-    download_client_jar(ctx, &resolved).await?;
-    download_libraries(ctx, &resolved).await?;
-    download_assets(ctx, &resolved).await?;
+    download_game_files(ctx, &resolved).await?;
     extract_natives(ctx, minecraft_version, &resolved).await?;
 
     Ok(minecraft_version.to_string())
+}
+
+/// Version JSON only; files are fetched later in one combined pass.
+async fn fetch_vanilla_version_json(ctx: &InstallContext, minecraft_version: &str) -> CoreResult<()> {
+    ctx.emit("launch.install.versionList", 0.0, 1.0, Some("running"));
+    let version_json = fetch_version_json(minecraft_version).await?;
+    ctx.emit("launch.install.versionJson", 0.0, 1.0, Some("running"));
+    save_version_json(&ctx.minecraft_root, minecraft_version, &version_json)
 }
 
 pub async fn install_fabric(
@@ -178,15 +167,14 @@ async fn install_loader_profile(
         .and_then(|v| v.as_str())
         .unwrap_or(minecraft_version)
         .to_string();
+    // 継承後の JSON に本体 jar・バニラのライブラリ・アセットが含まれるので、
+    // 親は JSON だけ取り、ファイルは下の 1 パスでまとめて取得する
     if !version_json_path(&ctx.minecraft_root, &inherits).is_file() {
-        install_vanilla(ctx, &inherits).await?;
+        fetch_vanilla_version_json(ctx, &inherits).await?;
     }
 
-    ctx.emit("launch.install.libraries", 1.0, 2.0, Some("running"));
     let resolved = load_resolved_version(&ctx.minecraft_root, &id)?;
-    download_client_jar(ctx, &resolved).await?;
-    download_libraries(ctx, &resolved).await?;
-    download_assets(ctx, &resolved).await?;
+    download_game_files(ctx, &resolved).await?;
     extract_natives(ctx, &id, &resolved).await?;
 
     Ok(id)
@@ -200,17 +188,12 @@ pub async fn install_forge(
     java_path: &str,
 ) -> CoreResult<String> {
     ctx.emit("launch.install.forge", 0.0, 2.0, Some("running"));
-    if !is_version_complete(&ctx.minecraft_root, minecraft_version) {
-        install_vanilla(ctx, minecraft_version).await?;
-    }
-
     let full = format!("{minecraft_version}-{forge_version}");
     let url = FORGE_INSTALLER
         .replace("{mc}", minecraft_version)
         .replace("{forge}", forge_version);
     let installer = installer_temp_path(&ctx.minecraft_root, &format!("forge-{full}-installer.jar"))?;
-    prepare_installer_download(&installer)?;
-    download_to_file_gated(&url, &installer, None, None, Some(&ctx.concurrency)).await?;
+    vanilla_with_installer(ctx, minecraft_version, &url, &installer).await?;
     run_installer(java_path, &installer, &ctx.minecraft_root).await?;
 
     ctx.emit("launch.install.libraries", 1.0, 2.0, Some("running"));
@@ -232,15 +215,10 @@ pub async fn install_neoforge(
     java_path: &str,
 ) -> CoreResult<String> {
     ctx.emit("launch.install.neoforge", 0.0, 2.0, Some("running"));
-    if !is_version_complete(&ctx.minecraft_root, minecraft_version) {
-        install_vanilla(ctx, minecraft_version).await?;
-    }
-
     let url = NEOFORGE_INSTALLER.replace("{ver}", neo_version);
     let installer =
         installer_temp_path(&ctx.minecraft_root, &format!("neoforge-{neo_version}-installer.jar"))?;
-    prepare_installer_download(&installer)?;
-    download_to_file_gated(&url, &installer, None, None, Some(&ctx.concurrency)).await?;
+    vanilla_with_installer(ctx, minecraft_version, &url, &installer).await?;
     run_installer(java_path, &installer, &ctx.minecraft_root).await?;
 
     ctx.emit("launch.install.libraries", 1.0, 2.0, Some("running"));
@@ -253,6 +231,28 @@ pub async fn install_neoforge(
     .ok_or_else(|| CoreError::msg("NeoForge install did not produce a version json"))?;
     complete_installation(ctx, &id).await?;
     Ok(id)
+}
+
+/// The Forge-family installer needs vanilla on disk; fetch both at once.
+async fn vanilla_with_installer(
+    ctx: &InstallContext,
+    minecraft_version: &str,
+    installer_url: &str,
+    installer: &Path,
+) -> CoreResult<()> {
+    let vanilla = async {
+        if !is_version_complete(&ctx.minecraft_root, minecraft_version) {
+            install_vanilla(ctx, minecraft_version).await?;
+        }
+        Ok::<_, CoreError>(())
+    };
+    let download = async {
+        prepare_installer_download(installer)?;
+        download_to_file_gated(installer_url, installer, None, None, Some(&ctx.concurrency)).await
+    };
+    let (vanilla, download) = tokio::join!(vanilla, download);
+    vanilla?;
+    download
 }
 
 fn installer_temp_path(minecraft_root: &Path, file_name: &str) -> CoreResult<PathBuf> {
@@ -477,10 +477,7 @@ pub async fn complete_installation(
     version_id: &str,
 ) -> CoreResult<()> {
     let resolved = load_resolved_version(&ctx.minecraft_root, version_id)?;
-    ctx.emit("launch.install.libraries", 0.0, 1.0, Some("running"));
-    download_client_jar(ctx, &resolved).await?;
-    download_libraries(ctx, &resolved).await?;
-    download_assets(ctx, &resolved).await?;
+    download_game_files(ctx, &resolved).await?;
     extract_natives(ctx, version_id, &resolved).await?;
     Ok(())
 }
@@ -502,29 +499,89 @@ fn save_version_json(minecraft_root: &Path, version_id: &str, json: &Value) -> C
     Ok(())
 }
 
-async fn download_client_jar(ctx: &InstallContext, resolved: &ResolvedVersion) -> CoreResult<()> {
+struct FileJob {
+    url: String,
+    dest: PathBuf,
+    sha1: Option<String>,
+    size: Option<u64>,
+}
+
+/// Client jar, libraries, and assets in a single parallel pass so the
+/// connection pool stays full instead of draining between stages.
+async fn download_game_files(ctx: &InstallContext, resolved: &ResolvedVersion) -> CoreResult<()> {
+    const KEY: &str = "launch.install.client";
+    ctx.emit(KEY, 0.0, 1.0, Some("running"));
+
+    let mut jobs = Vec::new();
+    if let Some(job) = client_jar_job(&ctx.minecraft_root, resolved)? {
+        jobs.push(job);
+    }
+    let libraries_dir = ctx.minecraft_root.join("libraries");
+    for lib in &resolved.libraries {
+        for (url, rel, sha1) in library_download_jobs(lib) {
+            jobs.push(FileJob {
+                url,
+                dest: libraries_dir.join(rel),
+                sha1,
+                size: None,
+            });
+        }
+    }
+    jobs.extend(asset_jobs(ctx, resolved).await?);
+
+    // 同じハッシュのアセットや継承で重複したライブラリを同時に書かない
+    let mut seen = std::collections::HashSet::new();
+    jobs.retain(|job| seen.insert(job.dest.clone()));
+
+    let total = jobs.len().max(1) as f64;
+    let gate = Arc::clone(&ctx.concurrency);
+    let mut stream = stream::iter(jobs.into_iter().map(|job| {
+        let gate = Arc::clone(&gate);
+        async move {
+            download_to_file_gated(&job.url, &job.dest, job.sha1.as_deref(), job.size, Some(&gate))
+                .await
+        }
+    }))
+    .buffer_unordered(ctx.file_concurrency());
+
+    let mut done = 0u64;
+    while let Some(r) = stream.next().await {
+        r?;
+        done += 1;
+        if done % 32 == 0 {
+            ctx.emit_transfer(KEY, done as f64, total);
+        }
+    }
+    ctx.emit(KEY, total, total, Some("succeeded"));
+    Ok(())
+}
+
+/// Inherited loader profiles may lack `downloads.client`; the jar then lives on the parent id.
+fn client_jar_job(minecraft_root: &Path, resolved: &ResolvedVersion) -> CoreResult<Option<FileJob>> {
     let jar_id = resolved
         .jar
         .as_deref()
         .or(resolved.minecraft_version.as_deref())
         .unwrap_or(resolved.id.as_str());
-    let downloads = resolved.raw.get("downloads").and_then(|d| d.get("client"));
-    let Some(client) = downloads else {
-        // Inherited fabric profile may lack downloads — jar lives on parent id
-        let jar_path = ctx
-            .minecraft_root
-            .join("versions")
-            .join(jar_id)
-            .join(format!("{jar_id}.jar"));
-        if jar_path.is_file() {
-            return Ok(());
+    let dest = minecraft_root
+        .join("versions")
+        .join(jar_id)
+        .join(format!("{jar_id}.jar"));
+
+    let parent;
+    let mut client = resolved.raw.get("downloads").and_then(|d| d.get("client"));
+    if client.is_none() {
+        if dest.is_file() {
+            return Ok(None);
         }
-        // Try loading parent version json for client download
         if jar_id != resolved.id {
-            if let Ok(parent) = load_resolved_version(&ctx.minecraft_root, jar_id) {
-                return Box::pin(download_client_jar(ctx, &parent)).await;
+            if let Ok(p) = load_resolved_version(minecraft_root, jar_id) {
+                parent = p;
+                client = parent.raw.get("downloads").and_then(|d| d.get("client"));
             }
         }
+    }
+    let Some(client) = client else {
         return Err(CoreError::msg(format!(
             "client jar download info missing for {}",
             resolved.id
@@ -534,53 +591,12 @@ async fn download_client_jar(ctx: &InstallContext, resolved: &ResolvedVersion) -
         .get("url")
         .and_then(|v| v.as_str())
         .ok_or_else(|| CoreError::msg("client url missing"))?;
-    let sha1 = client.get("sha1").and_then(|v| v.as_str());
-    let dest = ctx
-        .minecraft_root
-        .join("versions")
-        .join(jar_id)
-        .join(format!("{jar_id}.jar"));
-    ctx.emit("launch.install.client", 0.0, 1.0, Some("running"));
-    download_to_file_gated(url, &dest, sha1, None, Some(&ctx.concurrency)).await?;
-    ctx.emit("launch.install.client", 1.0, 1.0, Some("succeeded"));
-    Ok(())
-}
-
-async fn download_libraries(ctx: &InstallContext, resolved: &ResolvedVersion) -> CoreResult<()> {
-    let libs = &resolved.libraries;
-    let total = libs.len().max(1) as f64;
-    ctx.emit("launch.install.libraries", 0.0, total, Some("running"));
-
-    let root = ctx.minecraft_root.clone();
-    let gate = Arc::clone(&ctx.concurrency);
-    let concurrency = ctx.file_concurrency();
-    let tasks: Vec<_> = libs
-        .iter()
-        .flat_map(|lib| library_download_jobs(lib))
-        .collect();
-    let task_total = tasks.len().max(1) as f64;
-    let mut done = 0f64;
-
-    // 同時数を抑えつつ進捗を逐次更新（完了待ちの一括 collect は UI/ディスクを圧迫しやすい）
-    let mut stream = stream::iter(tasks.into_iter().map(|(url, dest, sha)| {
-        let root = root.clone();
-        let gate = Arc::clone(&gate);
-        async move {
-            let path = root.join("libraries").join(&dest);
-            download_to_file_gated(&url, &path, sha.as_deref(), None, Some(&gate)).await
-        }
+    Ok(Some(FileJob {
+        url: url.to_string(),
+        dest,
+        sha1: client.get("sha1").and_then(|v| v.as_str()).map(str::to_string),
+        size: None,
     }))
-    .buffer_unordered(concurrency);
-
-    while let Some(r) = stream.next().await {
-        r?;
-        done += 1.0;
-        if (done as u64) % 8 == 0 || done >= task_total {
-            ctx.emit_transfer("launch.install.libraries", done, task_total);
-        }
-    }
-    ctx.emit("launch.install.libraries", total, total, Some("succeeded"));
-    Ok(())
 }
 
 fn library_download_jobs(lib: &ResolvedLibrary) -> Vec<(String, String, Option<String>)> {
@@ -615,11 +631,10 @@ fn library_download_jobs(lib: &ResolvedLibrary) -> Vec<(String, String, Option<S
     out
 }
 
-async fn download_assets(ctx: &InstallContext, resolved: &ResolvedVersion) -> CoreResult<()> {
+async fn asset_jobs(ctx: &InstallContext, resolved: &ResolvedVersion) -> CoreResult<Vec<FileJob>> {
     let Some(index_info) = &resolved.asset_index else {
-        return Ok(());
+        return Ok(Vec::new());
     };
-    ctx.emit("launch.install.assets", 0.0, 1.0, Some("running"));
     let index_path = ctx
         .minecraft_root
         .join("assets")
@@ -646,46 +661,25 @@ async fn download_assets(ctx: &InstallContext, resolved: &ResolvedVersion) -> Co
         .and_then(|v| v.as_object())
         .cloned()
         .unwrap_or_default();
-    let total = objects.len().max(1) as f64;
     let objects_dir = ctx.minecraft_root.join("assets").join("objects");
-    let gate = Arc::clone(&ctx.concurrency);
-    let concurrency = ctx.file_concurrency();
 
-    let jobs: Vec<(String, PathBuf, String, u64)> = objects
+    Ok(objects
         .values()
         .filter_map(|obj| {
             let hash = obj.get("hash")?.as_str()?.to_string();
             if hash.len() < 2 {
                 return None;
             }
-            let size = obj.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+            let size = obj.get("size").and_then(|v| v.as_u64()).filter(|s| *s > 0);
             let prefix = &hash[..2];
-            let dest = objects_dir.join(prefix).join(&hash);
-            let url = format!("{ASSET_BASE}/{prefix}/{hash}");
-            Some((url, dest, hash, size))
+            Some(FileJob {
+                url: format!("{ASSET_BASE}/{prefix}/{hash}"),
+                dest: objects_dir.join(prefix).join(&hash),
+                sha1: Some(hash),
+                size,
+            })
         })
-        .collect();
-
-    let results_stream = stream::iter(jobs.into_iter().map(|(url, dest, hash, size)| {
-        let gate = Arc::clone(&gate);
-        async move {
-            let expected_size = if size > 0 { Some(size) } else { None };
-            download_to_file_gated(&url, &dest, Some(&hash), expected_size, Some(&gate)).await
-        }
-    }))
-    .buffer_unordered(concurrency);
-
-    let mut stream = results_stream;
-    let mut done = 0f64;
-    while let Some(r) = stream.next().await {
-        r?;
-        done += 1.0;
-        if (done as u64) % 128 == 0 || done >= total {
-            ctx.emit_transfer("launch.install.assets", done, total);
-        }
-    }
-    ctx.emit("launch.install.assets", total, total, Some("succeeded"));
-    Ok(())
+        .collect())
 }
 
 async fn extract_natives(
@@ -713,6 +707,7 @@ async fn extract_natives(
 
     let _io = ctx.concurrency.acquire_io(crate::concurrency::GateClass::Background).await;
     tokio::task::spawn_blocking(move || {
+        let _priority = BelowNormalPriority::enter();
         let base = natives_root(&minecraft_root, &version_id);
         let lib_subdir = natives_library_subdir(&jvm_args);
         let dest = match &lib_subdir {
@@ -825,16 +820,10 @@ pub async fn install_profile(
         "vanilla" => install_vanilla(ctx, mc).await?,
         "fabric" => {
             let lv = loader_version.ok_or_else(|| CoreError::msg("loaderVersion required"))?;
-            if !is_version_complete(&ctx.minecraft_root, mc) {
-                install_vanilla(ctx, mc).await?;
-            }
             install_fabric(ctx, mc, lv).await?
         }
         "quilt" => {
             let lv = loader_version.ok_or_else(|| CoreError::msg("loaderVersion required"))?;
-            if !is_version_complete(&ctx.minecraft_root, mc) {
-                install_vanilla(ctx, mc).await?;
-            }
             install_quilt(ctx, mc, lv).await?
         }
         "forge" => {

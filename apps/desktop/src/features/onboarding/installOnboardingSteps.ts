@@ -1,9 +1,9 @@
 export const INSTALL_TUTORIAL_STEPS = [
   'nav',
   'instance',
-  'news',
-  'skin',
-  'settingsAppTheme',
+  'account',
+  'launch',
+  'browse',
   'settingsMinecraftInitial',
   'settingsResources',
 ] as const
@@ -13,6 +13,4 @@ export type TutorialStepId = InstallTutorialStepId
 
 /** 初回インストール案内ダイアログのステップ */
 export type InstallOnboardingFlowStep =
-  | { kind: 'welcome' }
-  | { kind: 'terms' }
-  | { kind: 'tutorial-offer' }
+  { kind: 'welcome' } | { kind: 'terms' } | { kind: 'tutorial-offer' }

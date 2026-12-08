@@ -20,6 +20,9 @@ export const DISCORD_APPLICATION_ID = '1538229017608454205'
 /** ユーザーがアップロードして保存できるスキンの上限 */
 export const MAX_UPLOADED_SKINS = 10
 
+/** 端末に保存するお気に入りスキンの上限（アカウントのスキン変更に引きずられない） */
+export const SKIN_FAVORITES_MAX = 5
+
 /**
  * スキン一覧サムネイル（3D スナップショット）の解像度。
  * バージョンを上げると保存済みサムネイルは再生成される。
@@ -115,6 +118,7 @@ export const IPC = {
   skinsSaveThumb: 'skins:save-thumb',
   skinsResolvePath: 'skins:resolve-path',
   skinsResolveThumbPath: 'skins:resolve-thumb-path',
+  skinsToggleFavorite: 'skins:toggle-favorite',
   capesList: 'capes:list',
   capesSelect: 'capes:select',
   /** Mojang マントテクスチャを data URL で返す（WebView CORS 回避） */
@@ -154,6 +158,7 @@ export const IPC = {
   contentReadLog: 'content:read-log',
   contentProviders: 'content:providers',
   contentListCategoryTags: 'content:list-category-tags',
+  contentListLoaderTags: 'content:list-loader-tags',
   contentCreateInstance: 'content:create-instance',
   contentPickMrpack: 'content:pick-mrpack',
   contentImportMrpack: 'content:import-mrpack',

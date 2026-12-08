@@ -28,9 +28,11 @@ export function ContentSearchHitList({ hits, groupByCategory = false, renderRow 
     <div className="flex flex-col gap-3">
       {groups.map((group) => (
         <section key={group.category} className="min-w-0">
-          <h3 className="mb-1.5 flex items-center gap-1.5 px-0.5 text-sm font-semibold text-[var(--color-text)]">
+          <h3 className="mb-1.5 flex items-center gap-1.5 px-0.5 text-sm font-medium text-[var(--color-text)]">
             <ContentCategoryLabel category={group.category} iconSize={15} />
-            <span className="tabular-nums text-[var(--color-text-muted)]">{group.items.length}</span>
+            <span className="tabular-nums text-[var(--color-text-muted)]">
+              {group.items.length}
+            </span>
           </h3>
           <ul className={listClass}>
             {group.items.map((hit, index) => (

@@ -19,8 +19,9 @@ use crate::updater::UpdaterService;
 use crate::versions::VersionService;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub struct AppState {
     pub layout: PathLayout,
@@ -45,10 +46,27 @@ pub struct AppState {
     pub news: Arc<NewsService>,
     pub updater: Arc<UpdaterService>,
     pub discord: Arc<DiscordPresence>,
+    update_failed: OnceLock<Value>,
 }
 
 impl AppState {
     pub fn bootstrap(dev_root: Option<&Path>) -> CoreResult<Arc<Self>> {
+        // 秘密情報は .env / OS 環境変数のみ。ソース・IPC・ログに出さない。
+        // dev_root は apps/desktop/.fledge-root なので、親を数段たどってリポジトリ直下の .env も拾う。
+        {
+            let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+            if let Ok(cwd) = std::env::current_dir() {
+                candidates.extend(crate::env_file::dotenv_candidates_from(&cwd, 6));
+            }
+            if let Some(root) = dev_root {
+                candidates.extend(crate::env_file::dotenv_candidates_from(root, 6));
+            }
+            candidates.sort();
+            candidates.dedup();
+            let refs: Vec<&Path> = candidates.iter().map(|p| p.as_path()).collect();
+            crate::env_file::load_dotenv_files(&refs);
+        }
+
         let is_dev = dev_root.is_some() || std::env::var_os("FLEDGE_DEV").is_some();
         let settings_root = default_settings_root(dev_root);
         let default_config = default_config_root(dev_root);
@@ -103,6 +121,7 @@ impl AppState {
             Arc::clone(&versions),
             Arc::clone(&events),
             Arc::clone(&concurrency),
+            PathBuf::from(&layout.content_library),
         ));
         let news = Arc::new(NewsService::new(layout.clone(), Arc::clone(&events)));
         let updater = Arc::new(UpdaterService::new(
@@ -142,6 +161,7 @@ impl AppState {
             news,
             updater,
             discord,
+            update_failed: OnceLock::new(),
         }))
     }
 
@@ -226,6 +246,10 @@ impl AppState {
     }
 
     pub fn startup_info(&self) -> Value {
+        let update_failed = self
+            .update_failed
+            .get_or_init(|| self.detect_failed_update())
+            .clone();
         let _ = self.prepare_post_update_settings();
         let updated = argv_has("--updated");
         let post_install = argv_has("--fledge-post-install");
@@ -234,7 +258,32 @@ impl AppState {
           "isUpdatedStart": updated,
           "isPostInstallStart": post_install,
           "updateNotice": notice,
+          "updateFailed": update_failed,
         })
+    }
+
+    /// 更新を適用したのに旧版のまま起動した（インストーラが本体を置き換えられなかった）。
+    /// 「更新しました」と誤表示せず、失敗として案内して再試行できるようにする。
+    fn detect_failed_update(&self) -> Value {
+        use crate::updater::{compare_versions, APP_VERSION};
+        let Ok(settings) = self.settings.get() else {
+            return Value::Null;
+        };
+        let Some(target) = settings
+            .get("updateAckPending")
+            .and_then(|p| p.get("toVersion"))
+            .and_then(|v| v.as_str())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+        else {
+            return Value::Null;
+        };
+        if compare_versions(APP_VERSION, &target) >= 0 {
+            return Value::Null;
+        }
+        tracing::warn!(current = APP_VERSION, target = %target, "app update was not applied");
+        let _ = self.settings.set(json!({ "updateAckPending": Value::Null }));
+        json!({ "fromVersion": APP_VERSION, "toVersion": target })
     }
 
     fn prepare_post_update_settings(&self) -> CoreResult<()> {
@@ -376,14 +425,77 @@ impl AppState {
         })
     }
 
+    /// ダウンロード用 caches / temp を消し、バージョン一覧・更新チェックのディスクキャッシュも落とす。
+    pub fn clear_download_cache(&self) -> CoreResult<()> {
+        let _ = self.updater.clear_cache();
+        recreate_empty_dir(Path::new(&self.layout.cache))?;
+        recreate_empty_dir(Path::new(&self.layout.temp))?;
+        let _ = self.versions.clear_cache();
+        tracing::info!("download cache cleared");
+        Ok(())
+    }
+
     pub fn factory_reset(&self) -> CoreResult<()> {
+        let emit = |current: u32, total: u32, message_key: &str, status: &str| {
+            let total_f = f64::from(total.max(1));
+            let current_f = f64::from(current);
+            self.events.emit_progress(crate::progress::ProgressEvent {
+                scope: "download".into(),
+                kind: Some("factory-reset".into()),
+                session_id: None,
+                job_id: Some("factory-reset".into()),
+                current: current_f,
+                total: total_f,
+                percent: Some(((current_f / total_f) * 100.0).round()),
+                bytes_per_second: None,
+                message_key: Some(message_key.into()),
+                status: Some(status.into()),
+                meta: None,
+            });
+        };
+
+        emit(0, 1, "settings.factoryReset.progress.stopping", "active");
+        self.launch.stop_all();
         self.session_proxy.stop();
         self.discord.destroy();
         let _ = self.auth.vault().clear();
         let _ = self.versions.clear_cache();
-        crate::factory_reset::factory_reset(&self.layout, &self.settings_root, &self.config_root)?;
+
+        let custom = self.custom_root.lock().clone();
+        let extra_roots = crate::factory_reset::collect_factory_reset_data_roots(
+            &self.settings_root,
+            &self.config_root,
+            &self.default_config_root,
+            &custom.configured_config_root,
+        );
+
+        let result = crate::factory_reset::factory_reset(
+            &self.layout,
+            &self.settings_root,
+            &self.config_root,
+            &extra_roots,
+            |progress| {
+                emit(
+                    progress.current,
+                    progress.total,
+                    progress.message_key,
+                    "active",
+                );
+            },
+        );
+
         self.settings.clear_cache();
-        Ok(())
+
+        match result {
+            Ok(()) => {
+                emit(1, 1, "settings.factoryReset.progress.done", "completed");
+                Ok(())
+            }
+            Err(err) => {
+                emit(0, 1, "settings.factoryReset.progress.failed", "failed");
+                Err(err)
+            }
+        }
     }
 
     pub fn string_list_from_settings(&self, key: &str) -> Vec<String> {
@@ -441,6 +553,14 @@ fn resolve_default_skins_dir(dev_root: Option<&Path>) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn recreate_empty_dir(path: &Path) -> CoreResult<()> {
+    if path.exists() {
+        fs::remove_dir_all(path)?;
+    }
+    fs::create_dir_all(path)?;
+    Ok(())
 }
 
 fn argv_has(flag: &str) -> bool {

@@ -2,6 +2,7 @@
 
 mod install;
 mod install_ready;
+pub(crate) mod meta;
 mod resolve;
 
 pub use install_ready::{natives_root, ready_key};
@@ -117,6 +118,16 @@ impl MinecraftService {
             session_id: session_id.to_string(),
             concurrency: Arc::clone(&self.concurrency),
         }
+    }
+
+    /// Only the Forge-family installers run Java; everything else can install
+    /// while Java is still being set up.
+    pub fn needs_java_to_install(&self, profile: &Value) -> bool {
+        let Some((mc, loader, lv)) = profile_fields(profile) else {
+            return false;
+        };
+        matches!(loader.as_str(), "forge" | "neoforge")
+            && find_ready_version_id(&self.minecraft_root(), &mc, &loader, lv.as_deref()).is_none()
     }
 
     /// Ensure client + libraries + assets + natives are installed.

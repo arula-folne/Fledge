@@ -21,7 +21,8 @@ const NORMAL_SET = new Set<number>(MEMORY_PRESETS_NORMAL_MB)
 /** 通常レンジの末尾（24GB）をトラック中央に置く */
 const NORMAL_END_RATIO = 0.5
 /** iOS 風：離すと最近傍の刻みへ、つまみは spring で追いつく */
-const SPRING = 'left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1)'
+const SPRING =
+  'left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1)'
 
 function clampMb(raw: number): number {
   return Math.min(MAX_MB, Math.max(MIN_MB, Math.round(raw)))
@@ -185,7 +186,9 @@ export function MemorySnapSlider({ value, onChange, label, hint }: Props) {
       /* ignore */
     }
     const track = trackRef.current
-    const ratio = track ? ratioAtClientX(track, e.clientX) : (dragRatio ?? ratioFromValue(committed))
+    const ratio = track
+      ? ratioAtClientX(track, e.clientX)
+      : (dragRatio ?? ratioFromValue(committed))
     commit(valueFromRatio(ratio))
   }
 
@@ -207,40 +210,40 @@ export function MemorySnapSlider({ value, onChange, label, hint }: Props) {
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-[var(--color-text)]">{label}</span>
           <div className="flex items-center gap-2">
-          <input
-            type="text"
-            inputMode="numeric"
-            value={text}
-            onChange={(e) => {
-              const digits = e.target.value.replace(/[^\d]/g, '')
-              setText(digits)
-              if (digits === '') return
-              const n = Number(digits)
-              if (Number.isFinite(n)) {
-                setOptimisticMb(null)
-                setDragRatio(ratioFromValue(clampMb(n)))
-              }
-            }}
-            onBlur={() => {
-              const n = Number(text.replace(/[^\d]/g, ''))
-              if (!Number.isFinite(n) || n <= 0) {
-                setDragRatio(null)
-                setText(String(Math.round(committed)))
-                return
-              }
-              commit(n)
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-            }}
-            className="w-[5.5rem] rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-input)] px-2 py-1 text-left tabular-nums text-[var(--color-text)]"
-            aria-label={label}
-          />
-          <span className="text-[var(--color-text-muted)]">MB</span>
-        </div>
-        <span className="ml-auto text-xl font-semibold tabular-nums tracking-tight text-[var(--color-text)]">
-          {formatMemory(displayMb)}
-        </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={text}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/[^\d]/g, '')
+                setText(digits)
+                if (digits === '') return
+                const n = Number(digits)
+                if (Number.isFinite(n)) {
+                  setOptimisticMb(null)
+                  setDragRatio(ratioFromValue(clampMb(n)))
+                }
+              }}
+              onBlur={() => {
+                const n = Number(text.replace(/[^\d]/g, ''))
+                if (!Number.isFinite(n) || n <= 0) {
+                  setDragRatio(null)
+                  setText(String(Math.round(committed)))
+                  return
+                }
+                commit(n)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+              className="w-[5.5rem] rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-input)] px-2 py-1 text-left tabular-nums text-[var(--color-text)]"
+              aria-label={label}
+            />
+            <span className="text-[var(--color-text-muted)]">MB</span>
+          </div>
+          <span className="ml-auto text-xl font-medium tabular-nums tracking-tight text-[var(--color-text)]">
+            {formatMemory(displayMb)}
+          </span>
         </div>
         {hint ? (
           <p className="mt-1 text-xs font-normal text-[var(--color-text-muted)]">{hint}</p>
@@ -349,7 +352,7 @@ export function MemorySnapSlider({ value, onChange, label, hint }: Props) {
 
       {showGcWarn ? (
         <p
-          className="rounded-[var(--radius-sm)] px-3 py-2 text-xs font-semibold leading-relaxed"
+          className="rounded-[var(--radius-sm)] px-3 py-2 text-xs font-medium leading-relaxed"
           style={{ backgroundColor: '#ffcece', color: '#ea553a' }}
         >
           {t('settings.memoryGcWarn')}

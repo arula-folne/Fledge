@@ -43,16 +43,13 @@ export function FavoriteCategoryFilters({
 
   const countBadge = (count: number) =>
     count > 0 ? (
-      <span className="pointer-events-none absolute -right-0.5 -top-0.5 min-w-[1.125rem] rounded-full bg-[var(--color-accent)] px-1 text-center text-[10px] font-semibold leading-[1.125rem] text-[var(--color-on-accent)] tabular-nums">
+      <span className="pointer-events-none absolute -right-0.5 -top-0.5 min-w-[1.125rem] rounded-full bg-[var(--color-accent)] px-1 text-center text-[10px] font-medium leading-[1.125rem] text-[var(--color-on-accent)] tabular-nums">
         {count}
       </span>
     ) : null
 
   const bulkDisabled =
-    !bulkInstall ||
-    bulkInstall.installing ||
-    bulkInstall.disabled ||
-    bulkInstall.pendingCount === 0
+    !bulkInstall || bulkInstall.installing || bulkInstall.disabled || bulkInstall.pendingCount === 0
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
@@ -74,7 +71,9 @@ export function FavoriteCategoryFilters({
             stroke={1.75}
             className={[
               'shrink-0',
-              active === 'all' ? 'text-[var(--color-on-selection)]' : 'text-[var(--color-text-muted)]',
+              active === 'all'
+                ? 'text-[var(--color-on-selection)]'
+                : 'text-[var(--color-text-muted)]',
             ].join(' ')}
             aria-hidden
           />

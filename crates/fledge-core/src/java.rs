@@ -5,7 +5,9 @@ use crate::concurrency::GateClass;
 use crate::download::{content_http_client, stream_download_to_file};
 use crate::error::{CoreError, CoreResult};
 use crate::paths::PathLayout;
+use crate::minecraft::meta::{fetch_version_json, java_major_of};
 use crate::progress::{EventBus, ProgressEvent};
+use crate::thread_priority::BelowNormalPriority;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::json;
@@ -39,27 +41,52 @@ pub struct JavaVerifyResult {
     pub detected_major: Option<u32>,
 }
 
+/// 版の JSON が取れないとき（オフライン等）の推定。`1.20.5-rc1` や `24w14a` も扱う。
+/// 16 指定の版（1.17 系）は 17 で動くので 17 を返す。
 pub fn required_java_major(minecraft_version: &str) -> u32 {
+    fn leading(part: Option<&str>) -> Option<u32> {
+        let digits: String = part?.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    }
+
+    if let Some((year, week)) = snapshot_year_week(minecraft_version) {
+        return match (year, week) {
+            (..=20, _) | (21, ..=18) => 8,
+            (21..=23, _) | (24, ..=13) => 17,
+            (24 | 25, _) => 21,
+            _ => 25,
+        };
+    }
+
     let mut parts = minecraft_version.split('.');
-    let major: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
-    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let patch: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    // a1.x / b1.x / rd- / c0.x / inf- などの旧版は数字で始まらない
+    let Some(major) = leading(parts.next()) else {
+        return 8;
+    };
+    let minor = leading(parts.next()).unwrap_or(0);
+    let patch = leading(parts.next()).unwrap_or(0);
     if major >= 26 {
         return 25;
     }
     if major != 1 {
         return 21;
     }
-    if minor <= 16 {
-        return 8;
+    match (minor, patch) {
+        (..=16, _) => 8,
+        (17..=19, _) | (20, ..=4) => 17,
+        _ => 21,
     }
-    if minor < 20 {
-        return 17;
+}
+
+/// `24w14a` / `20w14infinite` → (24, 14)
+fn snapshot_year_week(version: &str) -> Option<(u32, u32)> {
+    let bytes = version.as_bytes();
+    if bytes.len() < 5 || bytes[2] != b'w' {
+        return None;
     }
-    if minor == 20 {
-        return if patch >= 5 { 21 } else { 17 };
-    }
-    21
+    let year = version.get(..2)?.parse().ok()?;
+    let week = version.get(3..5)?.parse().ok()?;
+    Some((year, week))
 }
 
 pub struct JavaManager {
@@ -220,7 +247,7 @@ impl JavaManager {
     }
 
     pub async fn ensure_java(&self, minecraft_version: &str, session_id: &str) -> CoreResult<String> {
-        let needed = self.resolve_required_major(minecraft_version);
+        let needed = self.resolve_required_major(minecraft_version).await;
         let major = self.to_managed_major(needed);
         if let Some(path) = self.detect_managed_java(major)? {
             tracing::info!("Using Fledge-managed Java {major}: {path}");
@@ -239,21 +266,27 @@ impl JavaManager {
             })
     }
 
-    fn resolve_required_major(&self, minecraft_version: &str) -> u32 {
+    /// 版の JSON にある `javaVersion.majorVersion` が正。初回セットアップではまだ手元に無いので
+    /// Mojang から取る（インストール側と同じ取得を共有する）。取れないときだけ版番号から推定。
+    async fn resolve_required_major(&self, minecraft_version: &str) -> u32 {
         let json_path = PathBuf::from(&self.layout.minecraft)
             .join("versions")
             .join(minecraft_version)
             .join(format!("{minecraft_version}.json"));
-        if let Ok(raw) = fs::read_to_string(json_path) {
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
-                if let Some(major) = parsed
-                    .pointer("/javaVersion/majorVersion")
-                    .and_then(|v| v.as_u64())
-                {
-                    if major >= 8 {
-                        return major as u32;
-                    }
+        let local = fs::read_to_string(json_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+        if let Some(major) = local.as_ref().and_then(java_major_of) {
+            return major;
+        }
+        match fetch_version_json(minecraft_version).await {
+            Ok(json) => {
+                if let Some(major) = java_major_of(&json) {
+                    return major;
                 }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, %minecraft_version, "version JSON unavailable; guessing Java major");
             }
         }
         required_java_major(minecraft_version)
@@ -379,48 +412,25 @@ impl JavaManager {
         session_id: &str,
         job_id: &str,
     ) -> CoreResult<String> {
-        let api = format!(
-            "https://api.adoptium.net/v3/binary/latest/{major}/ga/windows/x64/jdk/hotspot/normal/eclipse?project=jdk"
-        );
         let dest_zip = PathBuf::from(&self.layout.temp).join(format!("temurin-{major}.zip"));
         let dest_dir = self.install_dir(major);
         fs::create_dir_all(&self.layout.temp)?;
 
-        let events = Arc::clone(&self.events);
-        let session_id_owned = session_id.to_string();
-        let job_id_owned = job_id.to_string();
-        let mut last_emit = Instant::now();
-        stream_download_to_file(
-            content_http_client(),
-            &api,
-            &dest_zip,
-            None,
-            Some(&self.concurrency),
-            GateClass::Interactive,
-            |current, total| {
-                if last_emit.elapsed().as_millis() < 200 && current + 1 < total {
-                    return;
-                }
-                last_emit = Instant::now();
-                events.emit_progress(ProgressEvent {
-                    scope: "transfer".into(),
-                    kind: Some("java".into()),
-                    session_id: Some(session_id_owned.clone()),
-                    job_id: Some(job_id_owned.clone()),
-                    current: current as f64,
-                    total: total.max(1) as f64,
-                    percent: Some((current as f64 / total.max(1) as f64) * 100.0),
-                    bytes_per_second: None,
-                    message_key: Some("settings.java.downloading".into()),
-                    status: Some("running".into()),
-                    meta: Some(json!({
-                      "major": major,
-                      "action": "install"
-                    })),
-                });
-            },
-        )
-        .await?;
+        // 起動に必要なのは JRE だけ（JDK の 1/3〜1/4 のサイズ）。JRE が無い版だけ JDK
+        let mut downloaded = Err(CoreError::msg("no Temurin image"));
+        for image in ["jre", "jdk"] {
+            let api = format!(
+                "https://api.adoptium.net/v3/binary/latest/{major}/ga/windows/x64/{image}/hotspot/normal/eclipse?project=jdk"
+            );
+            downloaded = self
+                .download_temurin_archive(&api, &dest_zip, major, session_id, job_id)
+                .await;
+            if downloaded.is_ok() {
+                break;
+            }
+            tracing::warn!("Temurin {major} {image} download failed, trying next image");
+        }
+        downloaded?;
 
         self.emit_java_progress(
             session_id,
@@ -437,9 +447,12 @@ impl JavaManager {
         let dest_dir_bg = dest_dir.clone();
         let _io = self.concurrency.acquire_io(GateClass::Interactive).await;
         tokio::task::spawn_blocking(move || {
+            let _priority = BelowNormalPriority::enter();
             let _ = fs::remove_dir_all(&dest_dir_bg);
             fs::create_dir_all(&dest_dir_bg)?;
-            extract_zip(&dest_zip_bg, &dest_dir_bg)
+            let result = extract_zip(&dest_zip_bg, &dest_dir_bg);
+            let _ = fs::remove_file(&dest_zip_bg);
+            result
         })
         .await
         .map_err(|e| CoreError::msg(e.to_string()))??;
@@ -467,6 +480,51 @@ impl JavaManager {
             });
         write_version_doc(&dest_dir, &version, major)?;
         Ok(resolved.to_string_lossy().into_owned())
+    }
+
+    async fn download_temurin_archive(
+        &self,
+        api: &str,
+        dest_zip: &Path,
+        major: u32,
+        session_id: &str,
+        job_id: &str,
+    ) -> CoreResult<()> {
+        let events = Arc::clone(&self.events);
+        let session_id_owned = session_id.to_string();
+        let job_id_owned = job_id.to_string();
+        let mut last_emit = Instant::now();
+        stream_download_to_file(
+            content_http_client(),
+            api,
+            dest_zip,
+            None,
+            Some(&self.concurrency),
+            GateClass::Interactive,
+            |current, total| {
+                if last_emit.elapsed().as_millis() < 200 && current + 1 < total {
+                    return;
+                }
+                last_emit = Instant::now();
+                events.emit_progress(ProgressEvent {
+                    scope: "transfer".into(),
+                    kind: Some("java".into()),
+                    session_id: Some(session_id_owned.clone()),
+                    job_id: Some(job_id_owned.clone()),
+                    current: current as f64,
+                    total: total.max(1) as f64,
+                    percent: Some((current as f64 / total.max(1) as f64) * 100.0),
+                    bytes_per_second: None,
+                    message_key: Some("settings.java.downloading".into()),
+                    status: Some("running".into()),
+                    meta: Some(json!({
+                      "major": major,
+                      "action": "install"
+                    })),
+                });
+            },
+        )
+        .await
     }
 
     fn detect_managed_java(&self, major: u32) -> CoreResult<Option<String>> {
@@ -551,6 +609,7 @@ impl JavaManager {
                 .file_name()
                 .to_string_lossy()
                 .trim_start_matches("jdk-")
+                .trim_end_matches("-jre")
                 .to_string();
             return Ok(Some(label));
         }
@@ -665,7 +724,7 @@ fn write_version_doc(install_dir: &Path, version: &str, major: u32) -> CoreResul
     let label = version.trim_start_matches("jdk-");
     let file_name = format!("jdk-{label}.md");
     let body = format!(
-        "# Eclipse Temurin JDK {label}\n\nFledge が導入した Java ランタイムです。\n\n- Major: {major}\n- Version: {label}\n- Layout: `java{major}/bin`\n"
+        "# Eclipse Temurin {label}\n\nFledge が導入した Java ランタイムです。\n\n- Major: {major}\n- Version: {label}\n- Layout: `java{major}/bin`\n"
     );
     if let Ok(entries) = fs::read_dir(install_dir) {
         for entry in entries.flatten() {
@@ -681,7 +740,7 @@ fn write_version_doc(install_dir: &Path, version: &str, major: u32) -> CoreResul
 }
 
 fn extract_zip(zip_path: &Path, dest_dir: &Path) -> CoreResult<()> {
-    let file = fs::File::open(zip_path)?;
+    let file = std::io::BufReader::with_capacity(1 << 20, fs::File::open(zip_path)?);
     let mut archive = zip::ZipArchive::new(file).map_err(|e| CoreError::msg(e.to_string()))?;
     for i in 0..archive.len() {
         let mut file = archive
@@ -702,5 +761,49 @@ fn extract_zip(zip_path: &Path, dest_dir: &Path) -> CoreResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::minecraft::meta::java_major_of;
+    use serde_json::json;
+
+    #[test]
+    fn guesses_release_versions() {
+        assert_eq!(required_java_major("1.16.5"), 8);
+        assert_eq!(required_java_major("1.17.1"), 17);
+        assert_eq!(required_java_major("1.20.4"), 17);
+        assert_eq!(required_java_major("1.20.5"), 21);
+        assert_eq!(required_java_major("1.21.11"), 21);
+        assert_eq!(required_java_major("26.1"), 25);
+    }
+
+    #[test]
+    fn guesses_pre_releases_and_snapshots() {
+        assert_eq!(required_java_major("1.20.5-rc1"), 21);
+        assert_eq!(required_java_major("1.21-pre1"), 21);
+        assert_eq!(required_java_major("1.18-pre2"), 17);
+        assert_eq!(required_java_major("26.1-snapshot-1"), 25);
+        assert_eq!(required_java_major("21w18a"), 8);
+        assert_eq!(required_java_major("21w19a"), 17);
+        assert_eq!(required_java_major("24w13a"), 17);
+        assert_eq!(required_java_major("24w14a"), 21);
+        assert_eq!(required_java_major("25w14craftmine"), 21);
+        assert_eq!(required_java_major("20w14infinite"), 8);
+    }
+
+    #[test]
+    fn guesses_legacy_versions() {
+        assert_eq!(required_java_major("b1.7.3"), 8);
+        assert_eq!(required_java_major("rd-132211"), 8);
+        assert_eq!(required_java_major("c0.30_01c"), 8);
+    }
+
+    #[test]
+    fn reads_java_major_from_version_json() {
+        assert_eq!(java_major_of(&json!({ "javaVersion": { "majorVersion": 21 } })), Some(21));
+        assert_eq!(java_major_of(&json!({ "id": "1.6.4" })), None);
+    }
 }
 

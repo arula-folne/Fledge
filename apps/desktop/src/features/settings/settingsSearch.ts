@@ -15,8 +15,10 @@ export type SettingsSearchItemId =
   | 'nav.debug'
   | 'launcherWindowSize'
   | 'uiScale'
+  | 'libraryCardSize'
   | 'minimizeOnLaunch'
   | 'focusOnGameExit'
+  | 'sandboxEnabled'
   | 'homeNewsVisible'
   | 'discordRichPresence'
   | 'hardwareAcceleration'
@@ -83,7 +85,11 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchItem[] = [
   {
     id: 'nav.appGeneral',
     section: 'appGeneral',
-    labelKeys: ['settings.section.appGeneral', 'settings.group.app', 'settings.block.windowGeneral'],
+    labelKeys: [
+      'settings.section.appGeneral',
+      'settings.group.app',
+      'settings.block.windowGeneral',
+    ],
     readings: ['kihon', 'きほん', 'settei', 'せってい', 'app', 'アプリ'],
   },
   {
@@ -136,12 +142,28 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchItem[] = [
     id: 'nav.resources',
     section: 'resources',
     labelKeys: ['settings.section.resources'],
-    readings: ['risosu', 'りそす', 'resource', 'kanri', 'かんり'],
+    readings: [
+      'risosu',
+      'りそす',
+      'resource',
+      'kanri',
+      'かんり',
+      'deeta',
+      'でーた',
+      'mente',
+      'メンテ',
+      'data',
+      'maintenance',
+    ],
   },
   {
     id: 'nav.privacyCredits',
     section: 'privacyCredits',
-    labelKeys: ['settings.section.privacyCredits', 'settings.block.privacy', 'settings.block.credits'],
+    labelKeys: [
+      'settings.section.privacyCredits',
+      'settings.block.privacy',
+      'settings.block.credits',
+    ],
     readings: ['puraibashi', 'ぷらいばしー', 'kurejitto', 'くれじっと', 'privacy', 'credits'],
   },
   {
@@ -164,16 +186,74 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchItem[] = [
     readings: ['ui', 'ゆーあい', 'saizu', 'さいず', 'scale'],
   },
   {
+    id: 'libraryCardSize',
+    section: 'appGeneral',
+    labelKeys: [
+      'settings.libraryCardSize',
+      'settings.libraryCardSizeHint',
+      'settings.libraryCardSize.small',
+      'settings.libraryCardSize.large',
+      'settings.libraryCardSize.level1',
+      'settings.libraryCardSize.level2',
+      'settings.libraryCardSize.level3',
+      'settings.libraryCardSize.level4',
+      'settings.libraryCardSize.level5',
+    ],
+    readings: [
+      'instance',
+      'インスタンス',
+      'card',
+      'カード',
+      'saizu',
+      'さいず',
+      'library',
+      'ライブラリ',
+      'slider',
+      'スライダー',
+    ],
+  },
+  {
     id: 'minimizeOnLaunch',
     section: 'minecraftLaunch',
-    labelKeys: ['settings.minimizeOnLaunch', 'settings.block.behavior', 'settings.section.minecraftLaunch'],
+    labelKeys: [
+      'settings.minimizeOnLaunch',
+      'settings.minimizeOnLaunchHint',
+      'settings.block.behavior',
+      'settings.section.minecraftLaunch',
+    ],
     readings: ['saishouka', 'さいしょうか', 'minimize', 'kidou', 'きどう', 'fledge'],
   },
   {
     id: 'focusOnGameExit',
     section: 'minecraftLaunch',
-    labelKeys: ['settings.focusOnGameExit', 'settings.block.behavior', 'settings.section.minecraftLaunch'],
+    labelKeys: [
+      'settings.focusOnGameExit',
+      'settings.focusOnGameExitHint',
+      'settings.block.behavior',
+      'settings.section.minecraftLaunch',
+    ],
     readings: ['saizenmen', 'さいぜんめん', 'focus', 'front', 'exit', '終了', 'fledge'],
+  },
+  {
+    id: 'sandboxEnabled',
+    section: 'minecraftLaunch',
+    labelKeys: [
+      'settings.sandboxEnabled',
+      'settings.sandboxEnabledHint',
+      'settings.block.behavior',
+      'settings.section.minecraftLaunch',
+    ],
+    readings: [
+      'sandobokkusu',
+      'さんどぼっくす',
+      'sandbox',
+      'kakuri',
+      'かくり',
+      'isolation',
+      'modrinth',
+      'モドリンス',
+    ],
+    aliases: ['sandbox', 'appcontainer', 'process isolation'],
   },
   {
     id: 'homeNewsVisible',
@@ -474,12 +554,22 @@ export const SETTINGS_SEARCH_CATALOG: SettingsSearchItem[] = [
     id: 'options',
     section: 'resources',
     labelKeys: [
+      'settings.block.options',
       'settings.optionsTitle',
       'settings.optionsHint',
       'settings.optionsExport',
       'settings.optionsImport',
     ],
-    readings: ['import', 'export', 'option', 'flg', 'いんぽーと', 'えくすぽーと'],
+    readings: [
+      'import',
+      'export',
+      'option',
+      'flg',
+      'いんぽーと',
+      'えくすぽーと',
+      '書き出し',
+      '読み込み',
+    ],
     aliases: ['option.flg'],
   },
   {
@@ -598,9 +688,7 @@ function haystackForms(value: string): string[] {
   return [...forms]
 }
 
-const CATALOG_BY_ID = new Map(
-  SETTINGS_SEARCH_CATALOG.map((item) => [item.id, item] as const),
-)
+const CATALOG_BY_ID = new Map(SETTINGS_SEARCH_CATALOG.map((item) => [item.id, item] as const))
 
 const LABEL_KEY_TO_ITEM = new Map<string, SettingsSearchItemId>()
 for (const item of SETTINGS_SEARCH_CATALOG) {
@@ -656,6 +744,8 @@ function resolveSettingsKeyToItemId(key: string): SettingsSearchItemId | null {
   if (key.includes('homeNewsVisible')) return 'homeNewsVisible'
   if (key.includes('minimizeOnLaunch')) return 'minimizeOnLaunch'
   if (key.includes('focusOnGameExit')) return 'focusOnGameExit'
+  if (key.includes('sandboxEnabled') || key.includes('sandbox')) return 'sandboxEnabled'
+  if (key.includes('libraryCardSize')) return 'libraryCardSize'
   if (key.includes('uiScale')) return 'uiScale'
   if (key.includes('launcherWindowSize')) return 'launcherWindowSize'
   if (key.includes('fullscreen')) return 'fullscreen'
@@ -672,7 +762,11 @@ function resolveSettingsKeyToItemId(key: string): SettingsSearchItemId | null {
   if (key.includes('credits')) return 'credits'
   if (key.includes('about')) return 'about'
 
-  if (key.startsWith('settings.section.') || key.startsWith('settings.block.') || key.startsWith('settings.group.')) {
+  if (
+    key.startsWith('settings.section.') ||
+    key.startsWith('settings.block.') ||
+    key.startsWith('settings.group.')
+  ) {
     for (const item of SETTINGS_SEARCH_CATALOG) {
       if (!item.id.startsWith('nav.')) continue
       if (item.labelKeys.includes(key)) return item.id

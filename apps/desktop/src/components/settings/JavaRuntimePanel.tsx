@@ -41,12 +41,7 @@ function IconAction({
       variant={variant}
       disabled={disabled}
       aria-label={hint ? `${label}. ${hint}` : label}
-      className={[
-        '!rounded-[var(--radius-sm)] size-10 p-0',
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
+      className={['!rounded-[var(--radius-sm)] size-10 p-0', className].filter(Boolean).join(' ')}
       onClick={onClick}
     >
       {children}
@@ -127,7 +122,9 @@ export function JavaRuntimePanel({ onMessage }: { onMessage: (msg: string | null
       }
     },
     onError: (err) => {
-      onMessage(err instanceof Error ? err.message : t('settings.java.verifyFail', { detail: 'error' }))
+      onMessage(
+        err instanceof Error ? err.message : t('settings.java.verifyFail', { detail: 'error' }),
+      )
     },
     onSettled: (_d, _e, major) =>
       setVerifyBusy((b) => {
@@ -165,12 +162,12 @@ export function JavaRuntimePanel({ onMessage }: { onMessage: (msg: string | null
             className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-5"
           >
             <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
-              <h3 className="text-lg font-semibold text-[var(--color-text)]">
+              <h3 className="text-lg font-medium text-[var(--color-text)]">
                 {t(`settings.java${major}`)}
               </h3>
               <span
                 className={[
-                  'rounded-[var(--radius-sm)] px-2.5 py-1 text-xs font-semibold',
+                  'rounded-[var(--radius-sm)] px-2.5 py-1 text-xs font-medium',
                   installed
                     ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
                     : 'bg-[var(--color-hover)] text-[var(--color-text-muted)]',
@@ -179,7 +176,9 @@ export function JavaRuntimePanel({ onMessage }: { onMessage: (msg: string | null
                 {installed ? t('settings.java.installed') : t('settings.java.notInstalled')}
               </span>
               {busy ? (
-                <span className="text-sm text-[var(--color-text-muted)]">{t('settings.java.busy')}</span>
+                <span className="text-sm text-[var(--color-text-muted)]">
+                  {t('settings.java.busy')}
+                </span>
               ) : null}
             </div>
             {installed ? (
@@ -192,7 +191,7 @@ export function JavaRuntimePanel({ onMessage }: { onMessage: (msg: string | null
               </p>
             ) : null}
             {job ? (
-              <div className="mb-4 text-xs text-[var(--color-text-muted)]">
+              <div className="mb-4 text-sm leading-relaxed text-[var(--color-text-muted)]">
                 <span>{t(job.messageKey ?? 'settings.java.busy', { major: job.meta.major })}</span>
                 <span className="ml-2 tabular-nums">{Math.round(percent)}%</span>
               </div>
@@ -226,9 +225,7 @@ export function JavaRuntimePanel({ onMessage }: { onMessage: (msg: string | null
               <IconAction
                 label={t('settings.java.verify')}
                 hint={
-                  installed
-                    ? t('settings.java.verifyHint')
-                    : t('settings.java.verifyDisabledHint')
+                  installed ? t('settings.java.verifyHint') : t('settings.java.verifyDisabledHint')
                 }
                 disabled={!installed || installing || verifying || uninstalling}
                 className="!border-transparent !bg-[#f08a24] !text-white hover:!brightness-105"

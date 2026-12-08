@@ -27,11 +27,14 @@ pub struct ResolvedContentFile {
     pub sha1: Option<String>,
     pub sha512: Option<String>,
     pub size: Option<u64>,
+    /// Modrinth project の client_side / server_side
+    pub env: Option<Value>,
 }
 
 pub struct ModrinthProvider {
     locale: Mutex<Option<String>>,
     category_tags_cache: Mutex<Option<Value>>,
+    loader_tags_cache: Mutex<Option<Value>>,
 }
 
 impl ModrinthProvider {
@@ -39,6 +42,7 @@ impl ModrinthProvider {
         Self {
             locale: Mutex::new(None),
             category_tags_cache: Mutex::new(None),
+            loader_tags_cache: Mutex::new(None),
         }
     }
 
@@ -182,23 +186,61 @@ impl ModrinthProvider {
         Ok(out)
     }
 
+    pub async fn list_loader_tags(&self) -> CoreResult<Value> {
+        if let Some(cached) = self.loader_tags_cache.lock().clone() {
+            return Ok(cached);
+        }
+        let raw: Value = self.api_get("/tag/loader").await?;
+        let tags: Vec<Value> = raw
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| {
+                let supported = t
+                    .get("supported_project_types")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                json!({
+                  "name": t.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                  "icon": t.get("icon").and_then(|v| v.as_str()).unwrap_or(""),
+                  "supportedProjectTypes": supported
+                })
+            })
+            .collect();
+        let out = Value::Array(tags);
+        *self.loader_tags_cache.lock() = Some(out.clone());
+        Ok(out)
+    }
+
     pub async fn get_project_metadata(
         &self,
         ids: &[String],
-    ) -> CoreResult<HashMap<String, (String, String, Option<String>)>> {
+    ) -> CoreResult<HashMap<String, ProjectListMeta>> {
         let projects = self.fetch_projects_by_ids(ids).await?;
         Ok(projects
             .into_iter()
             .map(|(id, p)| {
                 (
                     id,
-                    (
-                        p.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        p.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        p.get("icon_url")
+                    ProjectListMeta {
+                        slug: p
+                            .get("slug")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        name: p
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        icon_url: p
+                            .get("icon_url")
                             .and_then(|v| v.as_str())
                             .map(|s| s.to_string()),
-                    ),
+                        env: project_env_value(&p),
+                    },
                 )
             })
             .collect())
@@ -638,8 +680,13 @@ impl ModrinthProvider {
                 .await?;
             if let Some(arr) = list.as_array() {
                 for p in arr {
+                    // /projects は id・slug どちらでも取れるが、返却キーは id のみ。
+                    // インストール index は slug のことがあるので両方で引けるようにする。
                     if let Some(id) = p.get("id").and_then(|v| v.as_str()) {
                         out.insert(id.to_string(), p.clone());
+                    }
+                    if let Some(slug) = p.get("slug").and_then(|v| v.as_str()) {
+                        out.insert(slug.to_string(), p.clone());
                     }
                 }
             }
@@ -723,7 +770,32 @@ fn to_resolved_file(project: &Value, version: &Value, category: &str) -> CoreRes
             .and_then(|v| v.as_str())
             .map(|s| s.to_string()),
         size: file.get("size").and_then(|v| v.as_u64()),
+        env: project_env_value(project),
     })
+}
+
+#[derive(Clone)]
+pub struct ProjectListMeta {
+    pub slug: String,
+    pub name: String,
+    pub icon_url: Option<String>,
+    pub env: Option<Value>,
+}
+
+fn project_env_value(project: &Value) -> Option<Value> {
+    let client = project.get("client_side").and_then(|v| v.as_str());
+    let server = project.get("server_side").and_then(|v| v.as_str());
+    if client.is_none() && server.is_none() {
+        return None;
+    }
+    let mut obj = serde_json::Map::new();
+    if let Some(side) = client {
+        obj.insert("client".into(), json!(side));
+    }
+    if let Some(side) = server {
+        obj.insert("server".into(), json!(side));
+    }
+    Some(Value::Object(obj))
 }
 
 fn type_map(category: &str) -> &str {

@@ -2,6 +2,7 @@
 
 use crate::concurrency::{ConcurrencyGate, GateClass};
 use crate::error::{CoreError, CoreResult};
+use crate::thread_priority::BelowNormalPriority;
 use sha1::{Digest, Sha1};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -77,6 +78,7 @@ pub async fn download_to_file_ex(
 ) -> CoreResult<()> {
     let dest_buf = dest.to_path_buf();
     let expected_sha1_owned = expected_sha1.map(|s| s.to_ascii_lowercase());
+    // 既存ファイルの確認と親ディレクトリ作成を 1 回の blocking にまとめる
     let skip = {
         let dest_check = dest_buf.clone();
         let sha = expected_sha1_owned.clone();
@@ -86,18 +88,24 @@ pub async fn download_to_file_ex(
             None => None,
         };
         let result = tokio::task::spawn_blocking(move || -> CoreResult<bool> {
-            if !dest_check.is_file() {
-                return Ok(false);
+            let _priority = BelowNormalPriority::enter();
+            if dest_check.is_file() {
+                let valid = if let Some(size) = size {
+                    std::fs::metadata(&dest_check)
+                        .map(|m| m.len() == size)
+                        .unwrap_or(false)
+                } else if let Some(expected) = sha {
+                    file_sha1(&dest_check)? == expected
+                } else {
+                    true
+                };
+                if valid {
+                    return Ok(true);
+                }
+            } else if let Some(parent) = dest_check.parent() {
+                std::fs::create_dir_all(parent)?;
             }
-            if let Some(size) = size {
-                return Ok(std::fs::metadata(&dest_check)
-                    .map(|m| m.len() == size)
-                    .unwrap_or(false));
-            }
-            if let Some(expected) = sha {
-                return Ok(file_sha1(&dest_check)? == expected);
-            }
-            Ok(true)
+            Ok(false)
         })
         .await
         .map_err(|e| CoreError::msg(e.to_string()))??;
@@ -108,21 +116,7 @@ pub async fn download_to_file_ex(
         return Ok(());
     }
 
-    {
-        let parent = dest_buf.parent().map(|p| p.to_path_buf());
-        let io_permit = match gate {
-            Some(g) => Some(g.acquire_io(GateClass::Background).await),
-            None => None,
-        };
-        if let Some(parent) = parent {
-            tokio::task::spawn_blocking(move || std::fs::create_dir_all(parent))
-                .await
-                .map_err(|e| CoreError::msg(e.to_string()))??;
-        }
-        drop(io_permit);
-    }
-
-    let _fetch_permit = match gate {
+    let fetch_permit = match gate {
         Some(g) => Some(g.acquire_fetch(GateClass::Background).await),
         None => None,
     };
@@ -139,10 +133,36 @@ pub async fn download_to_file_ex(
         .bytes()
         .await
         .map_err(|e| CoreError::msg(e.to_string()))?;
+    // 受信が終わったら次の DL に枠を渡し、検証・書き込みと重ねる
+    drop(fetch_permit);
 
-    if let Some(expected) = expected_sha1_owned.as_deref() {
+    let tmp = dest.with_extension("download-part");
+    let dest_final = dest_buf.clone();
+    let io_permit = match gate {
+        Some(g) => Some(g.acquire_io(GateClass::Background).await),
+        None => None,
+    };
+    tokio::task::spawn_blocking(move || -> CoreResult<()> {
+        let _priority = BelowNormalPriority::enter();
+        verify_bytes(&bytes, expected_sha1_owned.as_deref(), expected_size, &dest_final)?;
+        write_bytes_atomic(&tmp, &dest_final, &bytes)
+    })
+    .await
+    .map_err(|e| CoreError::msg(e.to_string()))??;
+    drop(io_permit);
+
+    Ok(())
+}
+
+fn verify_bytes(
+    bytes: &[u8],
+    expected_sha1: Option<&str>,
+    expected_size: Option<u64>,
+    dest: &Path,
+) -> CoreResult<()> {
+    if let Some(expected) = expected_sha1 {
         let mut hasher = Sha1::new();
-        hasher.update(&bytes);
+        hasher.update(bytes);
         let digest = hex::encode(hasher.finalize());
         if digest != expected {
             return Err(CoreError::msg(format!(
@@ -151,7 +171,6 @@ pub async fn download_to_file_ex(
             )));
         }
     }
-
     if let Some(size) = expected_size {
         if bytes.len() as u64 != size {
             return Err(CoreError::msg(format!(
@@ -161,19 +180,6 @@ pub async fn download_to_file_ex(
             )));
         }
     }
-
-    let tmp = dest.with_extension("download-part");
-    let dest_final = dest_buf.clone();
-    let tmp_buf = tmp.clone();
-    let io_permit = match gate {
-        Some(g) => Some(g.acquire_io(GateClass::Background).await),
-        None => None,
-    };
-    tokio::task::spawn_blocking(move || write_bytes_atomic(&tmp_buf, &dest_final, &bytes))
-        .await
-        .map_err(|e| CoreError::msg(e.to_string()))??;
-    drop(io_permit);
-
     Ok(())
 }
 
@@ -256,9 +262,11 @@ pub async fn stream_download_to_file(
     let tmp = dest.with_extension(format!("download-part-{}", uuid::Uuid::new_v4()));
 
     // Async writes keep the tokio worker free; only rename uses the I/O gate.
-    let mut file = tokio::fs::File::create(&tmp)
+    // Buffered so each small network chunk does not become its own blocking write.
+    let file = tokio::fs::File::create(&tmp)
         .await
         .map_err(|e| CoreError::msg(e.to_string()))?;
+    let mut file = tokio::io::BufWriter::with_capacity(1 << 20, file);
     let mut hasher = Sha1::new();
     let mut current = 0u64;
     let mut stream = response.bytes_stream();

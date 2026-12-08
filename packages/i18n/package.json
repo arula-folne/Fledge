@@ -1,6 +1,6 @@
 {
   "name": "@fledge/i18n",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -16,7 +16,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint src --max-warnings 0"
+    "lint": "eslint src --max-warnings 0",
+    "locales:check": "node ./scripts/check-locales.mjs",
+    "locales:fix": "node ./scripts/apply-locale-fixes.mjs && node ./scripts/fill-english-leftovers.mjs && node ./scripts/check-locales.mjs",
+    "locales:fill-en": "node ./scripts/fill-english-leftovers.mjs"
   },
   "devDependencies": {
     "google-translate-api-x": "^10.7.3",

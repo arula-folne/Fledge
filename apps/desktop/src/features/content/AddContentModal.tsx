@@ -14,6 +14,7 @@ import { IconX } from '@tabler/icons-react'
 import {
   type ContentCatalogProviderId,
   type ContentCategory,
+  type ContentEnvironmentFilter,
   type ContentLoaderFilter,
   type ContentProject,
   type ContentSearchQuery,
@@ -26,12 +27,10 @@ import { PageNav } from '../../components/ui/PageNav'
 import { Select } from '../../components/ui/Select'
 import { mapWithConcurrency } from '../../utils/mapWithConcurrency'
 import { useLaunchStore, useTransferStore } from '../../stores/appStores'
-import {
-  contentInstallingProjectIdsKey,
-  parseProjectIdsKey,
-} from '../transfers/transferSelectors'
+import { contentInstallingProjectIdsKey, parseProjectIdsKey } from '../transfers/transferSelectors'
 import { isInstanceContentOpsLocked } from './instanceContentLock'
 import { ContentBrowseFilters } from './ContentBrowseFilters'
+import { resolveBackendProvider } from './contentCatalogProviders'
 import { ContentProviderSourceTabs } from './ContentProviderSourceTabs'
 import { ContentSearchBar } from './ContentSearchBar'
 import {
@@ -79,6 +78,7 @@ function buildContentSearchInput(input: {
   gameVersion: string
   loaders: ContentLoaderFilter[]
   tags: string[]
+  environments: ContentEnvironmentFilter[]
   sort: FavoriteSort
   page: number
   pageSize: number
@@ -88,9 +88,11 @@ function buildContentSearchInput(input: {
     category: input.category,
     gameVersion: input.gameVersion.trim() || undefined,
     loaders:
-      input.category === 'mod' || input.category === 'modpack' ? input.loaders : [],
+      input.provider === 'all' || !(input.category === 'mod' || input.category === 'modpack')
+        ? []
+        : input.loaders,
     tags: input.tags,
-    environments: [],
+    environments: input.environments,
     provider: input.provider,
     sort: toContentSearchSort(input.sort),
     offset: (input.page - 1) * input.pageSize,
@@ -145,7 +147,7 @@ export function AddContentModal({
   const contentOpsLocked = isInstanceContentOpsLocked(launchState)
   const wasBrowseOpenRef = useRef(false)
   const prevInstanceIdRef = useRef(instance.id)
-  const [catalogProvider, setCatalogProvider] = useState<ContentCatalogProviderId>('modrinth')
+  const [catalogProvider, setCatalogProvider] = useState<ContentCatalogProviderId>('all')
   const [searchTab, setSearchTab] = useState<ContentSearchTab>(() =>
     defaultInstanceBrowseTab(instance.loader),
   )
@@ -156,6 +158,7 @@ export function AddContentModal({
     loaderToContentFilters(instance.loader),
   )
   const [tags, setTags] = useState<string[]>([])
+  const [environments, setEnvironments] = useState<ContentEnvironmentFilter[]>([])
   const [sort, setSort] = useState<FavoriteSort>('relevance')
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(DEFAULT_PAGE_SIZE)
   const [page, setPage] = useState(1)
@@ -183,7 +186,9 @@ export function AddContentModal({
       ),
     [favorites, allowedCategories],
   )
-  const favoriteScope: FavoriteCategoryFilter = isFavoritesTab(searchTab) ? favoriteCategory : searchTab
+  const favoriteScope: FavoriteCategoryFilter = isFavoritesTab(searchTab)
+    ? favoriteCategory
+    : searchTab
   const tagCategory = favoriteScope === 'all' ? 'all' : favoriteScope
   const tagIcons = useModrinthTagIcons(tagCategory)
   const filterCategory = tagCategory === 'all' ? 'mod' : tagCategory
@@ -236,7 +241,17 @@ export function AddContentModal({
 
   useEffect(() => {
     setPage(1)
-  }, [debouncedQuery, searchTab, favoriteCategory, gameVersion, loaders, tags, sort, pageSize])
+  }, [
+    debouncedQuery,
+    searchTab,
+    favoriteCategory,
+    gameVersion,
+    loaders,
+    tags,
+    environments,
+    sort,
+    pageSize,
+  ])
 
   useEffect(() => {
     listScrollRef.current?.scrollTo({ top: 0 })
@@ -244,6 +259,7 @@ export function AddContentModal({
 
   useEffect(() => {
     setTags([])
+    setEnvironments([])
     setQuery('')
     setDebouncedQuery('')
   }, [searchTab, favoriteCategory])
@@ -268,6 +284,7 @@ export function AddContentModal({
         gameVersion,
         loaders,
         tags: searchTags,
+        environments,
         sort,
         page: 1,
         pageSize,
@@ -279,7 +296,16 @@ export function AddContentModal({
         gcTime: 90_000,
       })
     },
-    [catalogProvider, debouncedQuery, gameVersion, loaders, sort, pageSize, queryClient],
+    [
+      catalogProvider,
+      debouncedQuery,
+      gameVersion,
+      loaders,
+      environments,
+      sort,
+      pageSize,
+      queryClient,
+    ],
   )
 
   useEffect(() => {
@@ -307,6 +333,7 @@ export function AddContentModal({
         gameVersion,
         loaders,
         tags,
+        environments,
         sort,
         page,
         pageSize,
@@ -315,6 +342,7 @@ export function AddContentModal({
       catalogProvider,
       debouncedQuery,
       filterCategory,
+      environments,
       gameVersion,
       loaders,
       tags,
@@ -397,7 +425,8 @@ export function AddContentModal({
     if (key === 'content.searchRateLimited') return t('content.searchRateLimited')
     if (key === 'content.searchFailed') return t('content.searchFailed')
     if (err instanceof Error && /timed?\s*out/i.test(err.message)) return t('content.searchTimeout')
-    if (err instanceof Error && /429|rate.?limit/i.test(err.message)) return t('content.searchRateLimited')
+    if (err instanceof Error && /429|rate.?limit/i.test(err.message))
+      return t('content.searchRateLimited')
     return err instanceof Error && err.message ? err.message : t('content.searchFailed')
   })()
 
@@ -415,8 +444,7 @@ export function AddContentModal({
         category: input.category,
         versionId: input.versionId,
         gameVersion: gameVersion.trim() || undefined,
-        loaders:
-          input.category === 'mod' || input.category === 'modpack' ? loaders : [],
+        loaders: input.category === 'mod' || input.category === 'modpack' ? loaders : [],
       }),
     onError: (err, input) => {
       unmark(input.id)
@@ -425,7 +453,11 @@ export function AddContentModal({
           ? err.messageKey
           : null
       const detail =
-        err && typeof err === 'object' && 'detail' in err && err.detail && typeof err.detail === 'object'
+        err &&
+        typeof err === 'object' &&
+        'detail' in err &&
+        err.detail &&
+        typeof err.detail === 'object'
           ? (err.detail as Record<string, string>)
           : undefined
       if (key && key.startsWith('content.error.')) {
@@ -492,7 +524,10 @@ export function AddContentModal({
       }),
     [instanceFavorites, debouncedQuery, sort],
   )
-  const favoriteCategoryCounts = useMemo(() => countFavoriteCategories(favoritePool), [favoritePool])
+  const favoriteCategoryCounts = useMemo(
+    () => countFavoriteCategories(favoritePool),
+    [favoritePool],
+  )
   const favoriteCategoryTabs = useMemo(
     () =>
       favoriteFilterTabs(
@@ -519,13 +554,7 @@ export function AddContentModal({
         !resolveInstalled(project.id) &&
         projectSupportsGameVersion(project, instanceGameVersion),
     )
-  }, [
-    searchTab,
-    favoriteResults.hits,
-    resolveInstalled,
-    instanceGameVersion,
-    allowedCategories,
-  ])
+  }, [searchTab, favoriteResults.hits, resolveInstalled, instanceGameVersion, allowedCategories])
 
   const favoriteCompatSummary = useMemo(() => {
     let ok = 0
@@ -596,7 +625,11 @@ export function AddContentModal({
 
   const projectQuery = useQuery({
     queryKey: ['content-project-browse', catalogProvider, projectId],
-    queryFn: () => fledgeApi.content.getProject(projectId!, catalogProvider),
+    queryFn: () =>
+      fledgeApi.content.getProject(
+        projectId!,
+        resolveBackendProvider(catalogProvider, selectedFromHits?.provider),
+      ),
     enabled: open && Boolean(projectId) && !selectedFromHits,
     staleTime: 60_000,
   })
@@ -611,7 +644,11 @@ export function AddContentModal({
     : t(`content.category.${searchTab}`)
   const dialogTitle =
     selected?.name ??
-    (browseMode ? t('content.browseTitle') : projectId ? t('content.detailTitle') : t('content.browseTitle'))
+    (browseMode
+      ? t('content.browseTitle')
+      : projectId
+        ? t('content.detailTitle')
+        : t('content.browseTitle'))
   const subtitle = `${instance.name} · ${instance.minecraftVersion} · ${instance.loader}`
 
   if (!open) return null
@@ -633,13 +670,19 @@ export function AddContentModal({
         <>
           <header className="flex shrink-0 items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="truncate text-lg font-semibold text-[var(--color-text)]">{dialogTitle}</h1>
+              <h1 className="truncate text-lg font-medium text-[var(--color-text)]">
+                {dialogTitle}
+              </h1>
               <p className="mt-0.5 truncate text-sm text-[var(--color-text-muted)]">{subtitle}</p>
             </div>
             {closeButton}
           </header>
           {selected ? (
-            <Suspense fallback={<p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>}>
+            <Suspense
+              fallback={
+                <p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>
+              }
+            >
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <ContentProjectView
                   hit={selected}
@@ -673,9 +716,11 @@ export function AddContentModal({
         </>
       ) : (
         <div className="flex min-h-0 flex-1 items-stretch gap-2 overflow-hidden">
-          <div className="flex min-h-0 w-[18%] min-w-36 max-w-52 shrink-0 flex-col gap-1.5">
+          <div className="flex min-h-0 w-[21%] min-w-40 max-w-64 shrink-0 flex-col gap-1.5">
             <header className="shrink-0">
-              <h1 className="truncate text-lg font-semibold text-[var(--color-text)]">{dialogTitle}</h1>
+              <h1 className="truncate text-lg font-medium text-[var(--color-text)]">
+                {dialogTitle}
+              </h1>
               <p className="mt-0.5 truncate text-sm text-[var(--color-text-muted)]">{subtitle}</p>
             </header>
             <ContentBrowseFilters
@@ -684,14 +729,18 @@ export function AddContentModal({
               gameVersion={gameVersion}
               loaders={loaders}
               tags={tags}
+              environments={environments}
               versionOptions={versionOptions}
+              hideLoaders={catalogProvider === 'all'}
               onGameVersion={setGameVersion}
               onLoaders={setLoaders}
               onTags={setTags}
+              onEnvironments={setEnvironments}
               onReset={() => {
                 setGameVersion(instance.minecraftVersion)
                 setLoaders(loaderToContentFilters(instance.loader))
                 setTags([])
+                setEnvironments([])
               }}
             />
           </div>
@@ -703,187 +752,188 @@ export function AddContentModal({
             ].join(' ')}
           >
             <div className="flex flex-col gap-1.5 pb-2 pt-0">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex min-w-0 flex-col items-start gap-1.5">
-                <ContentProviderSourceTabs
-                  active={catalogProvider}
-                  onChange={(next) => {
-                    startTransition(() => {
-                      setCatalogProvider(next)
-                      const tabs = instanceBrowseSearchTabs(instance.loader, next)
-                      setSearchTab((prev) =>
-                        isFavoritesTab(prev) ? prev : defaultBrowseTabForProvider(next, tabs),
-                      )
-                    })
-                  }}
-                  size="md"
-                />
-                <ContentSearchCategoryTabs
-                  tabs={searchTabs}
-                  active={searchTab}
-                  onChange={(next) => {
-                    startTransition(() => {
-                      setTags([])
-                      setSearchTab(next)
-                    })
-                  }}
-                  onPrefetch={(tab) => {
-                    if (isFavoritesTab(tab)) return
-                    void prefetchCategorySearch(tab, tab === searchTab ? tags : [])
-                  }}
-                />
-              </div>
-              {closeButton}
-            </div>
-            {isFavoritesTab(searchTab) ? (
-              <FavoriteCategoryFilters
-                categories={favoriteCategoryTabs}
-                counts={favoriteCategoryCounts}
-                active={favoriteCategory}
-                onChange={setFavoriteCategory}
-                bulkInstall={{
-                  pendingCount: pendingFavoriteInstalls.length,
-                  installing: bulkInstalling,
-                  disabled: contentOpsLocked || installMutation.isPending,
-                  onInstall: () => void requestInstallFavorites(),
-                }}
-              />
-            ) : null}
-
-            <div className="flex flex-col gap-2">
-              <ContentSearchBar
-                query={query}
-                onQueryChange={setQuery}
-                placeholder={
-                  total > 0
-                    ? t('content.searchPlaceholderCount', {
-                        total: total.toLocaleString('ja-JP'),
-                        type: typeLabel,
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-col items-start gap-1.5">
+                  <ContentProviderSourceTabs
+                    active={catalogProvider}
+                    onChange={(next) => {
+                      startTransition(() => {
+                        setCatalogProvider(next)
+                        const tabs = instanceBrowseSearchTabs(instance.loader, next)
+                        setSearchTab((prev) =>
+                          isFavoritesTab(prev) ? prev : defaultBrowseTabForProvider(next, tabs),
+                        )
                       })
-                    : t('content.searchPlaceholder', { type: typeLabel })
-                }
-              />
-              <div className="flex flex-nowrap items-center gap-2">
-                <label className="flex shrink-0 items-center gap-1.5 text-sm text-[var(--color-text-muted)]">
-                  {t('content.sort.label')}
-                  <Select
-                    value={sort}
-                    onChange={(e) => setSort(e.currentTarget.value as FavoriteSort)}
-                    className="w-[9rem]"
-                    options={(isFavoritesTab(searchTab) ? FAVORITE_SORTS : SORTS).map((s) => ({
-                      value: s,
-                      label: t(`content.sort.${s}`),
-                    }))}
+                    }}
+                    size="md"
                   />
-                </label>
-                <label className="flex shrink-0 items-center gap-1.5 text-sm text-[var(--color-text-muted)]">
-                  {t('content.showCount')}
-                  <Select
-                    value={String(pageSize)}
-                    onChange={(e) =>
-                      setPageSize(Number(e.currentTarget.value) as (typeof PAGE_SIZES)[number])
-                    }
-                    className="w-[4.5rem]"
-                    options={PAGE_SIZES.map((n) => ({
-                      value: String(n),
-                      label: String(n),
-                    }))}
+                  <ContentSearchCategoryTabs
+                    tabs={searchTabs}
+                    active={searchTab}
+                    onChange={(next) => {
+                      startTransition(() => {
+                        setTags([])
+                        setSearchTab(next)
+                      })
+                    }}
+                    onPrefetch={(tab) => {
+                      if (isFavoritesTab(tab)) return
+                      void prefetchCategorySearch(tab, tab === searchTab ? tags : [])
+                    }}
                   />
-                </label>
-                <div className="ml-auto mr-8 shrink-0">
-                  <PageNav page={page} pageCount={pageCount} onChange={setPage} />
+                </div>
+                {closeButton}
+              </div>
+              {isFavoritesTab(searchTab) ? (
+                <FavoriteCategoryFilters
+                  categories={favoriteCategoryTabs}
+                  counts={favoriteCategoryCounts}
+                  active={favoriteCategory}
+                  onChange={setFavoriteCategory}
+                  bulkInstall={{
+                    pendingCount: pendingFavoriteInstalls.length,
+                    installing: bulkInstalling,
+                    disabled: contentOpsLocked || installMutation.isPending,
+                    onInstall: () => void requestInstallFavorites(),
+                  }}
+                />
+              ) : null}
+
+              <div className="flex flex-col gap-2">
+                <ContentSearchBar
+                  query={query}
+                  onQueryChange={setQuery}
+                  placeholder={
+                    total > 0
+                      ? t('content.searchPlaceholderCount', {
+                          total: total.toLocaleString('ja-JP'),
+                          type: typeLabel,
+                        })
+                      : t('content.searchPlaceholder', { type: typeLabel })
+                  }
+                />
+                <div className="flex flex-nowrap items-center gap-2">
+                  <label className="flex shrink-0 items-center gap-1.5 text-sm text-[var(--color-text-muted)]">
+                    {t('content.sort.label')}
+                    <Select
+                      value={sort}
+                      onChange={(e) => setSort(e.currentTarget.value as FavoriteSort)}
+                      className="w-[9rem]"
+                      options={(isFavoritesTab(searchTab) ? FAVORITE_SORTS : SORTS).map((s) => ({
+                        value: s,
+                        label: t(`content.sort.${s}`),
+                      }))}
+                    />
+                  </label>
+                  <label className="flex shrink-0 items-center gap-1.5 text-sm text-[var(--color-text-muted)]">
+                    {t('content.showCount')}
+                    <Select
+                      value={String(pageSize)}
+                      onChange={(e) =>
+                        setPageSize(Number(e.currentTarget.value) as (typeof PAGE_SIZES)[number])
+                      }
+                      className="w-[4.5rem]"
+                      options={PAGE_SIZES.map((n) => ({
+                        value: String(n),
+                        label: String(n),
+                      }))}
+                    />
+                  </label>
+                  <div className="ml-auto mr-6 shrink-0 pl-3">
+                    <PageNav page={page} pageCount={pageCount} onChange={setPage} />
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <>
-            {contentOpsLocked ? (
-              <p className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-accent-soft)] px-2.5 py-1.5 text-sm text-[var(--color-text)]">
-                {t('content.opsLockedPreparing')}
-              </p>
-            ) : null}
-            {error ? (
-              <p className="rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
-                {error}
-              </p>
-            ) : null}
-            {searchErrorMessage ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
-                <p className="min-w-0 flex-1">{searchErrorMessage}</p>
-                <button
-                  type="button"
-                  className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-accent)] px-2.5 py-1 text-sm font-medium text-[var(--color-on-accent)]"
-                  onClick={() => void searchQuery.refetch()}
-                >
-                  {t('common.retry')}
-                </button>
-              </div>
-            ) : null}
+              <>
+                {contentOpsLocked ? (
+                  <p className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-accent-soft)] px-2.5 py-1.5 text-sm text-[var(--color-text)]">
+                    {t('content.opsLockedPreparing')}
+                  </p>
+                ) : null}
+                {error ? (
+                  <p className="rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
+                    {error}
+                  </p>
+                ) : null}
+                {searchErrorMessage ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
+                    <p className="min-w-0 flex-1">{searchErrorMessage}</p>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-accent)] px-2.5 py-1 text-sm font-medium text-[var(--color-on-accent)]"
+                      onClick={() => void searchQuery.refetch()}
+                    >
+                      {t('common.retry')}
+                    </button>
+                  </div>
+                ) : null}
 
-            {isFavoritesTab(searchTab) ? (
-              <p className="rounded-[var(--radius-sm)] border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/60 px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--color-text-muted)]">
-                {t('content.favorite.compatDebugBanner', {
-                  version: instanceGameVersion,
-                  ok: favoriteCompatSummary.ok,
-                  ng: favoriteCompatSummary.ng,
-                })}
-              </p>
-            ) : null}
+                {isFavoritesTab(searchTab) ? (
+                  <p className="rounded-[var(--radius-sm)] border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/60 px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--color-text-muted)]">
+                    {t('content.favorite.compatDebugBanner', {
+                      version: instanceGameVersion,
+                      ok: favoriteCompatSummary.ok,
+                      ng: favoriteCompatSummary.ng,
+                    })}
+                  </p>
+                ) : null}
 
-              {searchQuery.isPending && !searchQuery.data && !isFavoritesTab(searchTab) ? (
-                <p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>
-              ) : searchQuery.isError && hits.length === 0 ? null : hits.length === 0 ? (
-                <p className="text-sm text-[var(--color-text-muted)]">
-                  {isFavoritesTab(searchTab)
-                    ? favoritePool.length === 0
-                      ? t('content.favoritesEmpty')
-                      : t('content.favoritesEmptyCategory')
-                    : t('content.noResults')}
-                </p>
-              ) : (
-                <ContentSearchHitList
-                  hits={hits}
-                  groupByCategory={isFavoritesTab(searchTab) && favoriteCategory === 'all'}
-                  renderRow={(hit, index) => {
-                    const compatible = projectSupportsGameVersion(hit, instanceGameVersion)
-                    return (
-                    <ContentSearchHitRow
-                      key={`${hit.provider}:${hit.id}`}
-                      hit={hit}
-                      index={index}
-                      tagIcons={tagIcons}
-                      installed={resolveInstalled(hit.id)}
-                      favorited={isFavorite(hit.id)}
-                      incompatible={!compatible}
-                      installDisabled={contentOpsLocked}
-                      compatDebug={t('content.favorite.compatDebug', {
-                        status: compatible
-                          ? hit.gameVersions.length === 0
-                            ? t('content.favorite.compatUnknown')
-                            : t('content.favorite.compatOk')
-                          : t('content.favorite.compatNg'),
-                        version: instanceGameVersion,
-                        versions: formatGameVersionList(hit.gameVersions),
-                      })}
-                      onToggleFavorite={() => toggleFavorite(hit)}
-                      onOpen={() => onSelectProject(hit)}
-                      onInstall={() =>
-                        requestInstall({
-                          id: hit.id,
-                          provider: hit.provider,
-                          category: hit.projectType,
-                        })
-                      }
-                    />
-                    )
-                  }}
-                />
-              )}
+                {searchQuery.isPending && !searchQuery.data && !isFavoritesTab(searchTab) ? (
+                  <p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>
+                ) : searchQuery.isError && hits.length === 0 ? null : hits.length === 0 ? (
+                  <p className="text-sm text-[var(--color-text-muted)]">
+                    {isFavoritesTab(searchTab)
+                      ? favoritePool.length === 0
+                        ? t('content.favoritesEmpty')
+                        : t('content.favoritesEmptyCategory')
+                      : t('content.noResults')}
+                  </p>
+                ) : (
+                  <ContentSearchHitList
+                    hits={hits}
+                    groupByCategory={isFavoritesTab(searchTab) && favoriteCategory === 'all'}
+                    renderRow={(hit, index) => {
+                      const compatible = projectSupportsGameVersion(hit, instanceGameVersion)
+                      return (
+                        <ContentSearchHitRow
+                          key={`${hit.provider}:${hit.id}`}
+                          hit={hit}
+                          index={index}
+                          tagIcons={tagIcons}
+                          showProvider={catalogProvider === 'all'}
+                          installed={resolveInstalled(hit.id)}
+                          favorited={isFavorite(hit.id)}
+                          incompatible={!compatible}
+                          installDisabled={contentOpsLocked}
+                          compatDebug={t('content.favorite.compatDebug', {
+                            status: compatible
+                              ? hit.gameVersions.length === 0
+                                ? t('content.favorite.compatUnknown')
+                                : t('content.favorite.compatOk')
+                              : t('content.favorite.compatNg'),
+                            version: instanceGameVersion,
+                            versions: formatGameVersionList(hit.gameVersions),
+                          })}
+                          onToggleFavorite={() => toggleFavorite(hit)}
+                          onOpen={() => onSelectProject(hit)}
+                          onInstall={() =>
+                            requestInstall({
+                              id: hit.id,
+                              provider: hit.provider,
+                              category: hit.projectType,
+                            })
+                          }
+                        />
+                      )
+                    }}
+                  />
+                )}
 
-            <div className="flex min-h-9 items-center justify-end border-t border-[var(--color-border)] pr-8 pt-2">
-              <PageNav page={page} pageCount={pageCount} onChange={setPage} />
-            </div>
-            </>
+                <div className="flex min-h-12 items-center justify-end border-t border-[var(--color-border)] py-3 pr-6">
+                  <PageNav page={page} pageCount={pageCount} onChange={setPage} />
+                </div>
+              </>
             </div>
           </div>
         </div>

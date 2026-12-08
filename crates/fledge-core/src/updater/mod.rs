@@ -14,14 +14,16 @@ use crate::error::{CoreError, CoreResult};
 use crate::paths::PathLayout;
 use crate::progress::{EventBus, ProgressEvent};
 use crate::settings::SettingsStore;
+pub(crate) use crate::updater::version::compare_versions;
 use crate::updater::version::{
-    compare_versions, is_eligible_generation1_update, is_eligible_generation2_update,
-    is_generation1_app, is_generation2_app, normalize_release_version,
+    is_eligible_generation1_update, is_eligible_generation2_update, is_generation1_app,
+    is_generation2_app, normalize_release_version, windows_file_version_prefix,
 };
 use futures_util::StreamExt;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
@@ -33,6 +35,7 @@ const OWNER: &str = "arula-folne";
 const REPO: &str = "Fledge";
 const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/arula-folne/Fledge/releases/latest";
+const LATEST_RELEASE_WEB_URL: &str = "https://github.com/arula-folne/Fledge/releases/latest";
 
 /// available のキャッシュ TTL（長いと連続リリース時に古い次版のまま固まる）
 const CACHE_TTL_MS: i64 = 45 * 1000;
@@ -62,6 +65,9 @@ struct GithubReleaseAsset {
     browser_download_url: String,
     #[serde(default)]
     size: Option<u64>,
+    /// `sha256:<hex>`（GitHub が自動付与。古いリリースには無い）
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +89,7 @@ struct PendingInstaller {
     download_url: String,
     file_name: String,
     expected_size: Option<u64>,
+    expected_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +104,8 @@ pub struct UpdaterService {
     settings: Arc<SettingsStore>,
     events: Arc<EventBus>,
     pending: Mutex<HashMap<String, PendingInstaller>>,
+    /// URL → (ETag, body)。304 は GitHub API のレート制限（未認証 60 回/時）に数えられない
+    etags: Mutex<HashMap<String, (String, Value)>>,
 }
 
 impl UpdaterService {
@@ -106,6 +115,7 @@ impl UpdaterService {
             settings,
             events,
             pending: Mutex::new(HashMap::new()),
+            etags: Mutex::new(HashMap::new()),
         }
     }
 
@@ -180,7 +190,11 @@ impl UpdaterService {
             ));
         }
 
-        if let Some(next) = check.get("nextVersion").and_then(|v| v.as_str()) {
+        let next_version = check
+            .get("nextVersion")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        if let Some(next) = next_version.as_deref() {
             let notes = check.get("releaseNotes").cloned().unwrap_or(Value::Null);
             let _ = self.settings.set(json!({
               "lastAppVersion": effective_app_version(),
@@ -214,7 +228,8 @@ impl UpdaterService {
 
         let install_dir = resolve_install_root();
         let pid = std::process::id();
-        spawn_installer_after_exit(&staged, &install_dir, pid)?;
+        let expected_file_version = next_version.as_deref().and_then(windows_file_version_prefix);
+        spawn_installer_after_exit(&staged, &install_dir, pid, expected_file_version.as_deref())?;
 
         self.emit_updater_progress(1.0, 1.0, Some(100.0), "updater.restarting", Some("completed"));
         Ok(staged)
@@ -401,13 +416,28 @@ impl UpdaterService {
     }
 
     async fn fetch_latest_stable(&self) -> CoreResult<GithubRelease> {
-        let value = self.fetch_json(LATEST_RELEASE_URL, &ua_check()).await?;
-        let release: GithubRelease =
-            serde_json::from_value(value).map_err(|e| CoreError::msg(e.to_string()))?;
-        if release.draft {
-            return Err(CoreError::msg("Latest GitHub release is a draft"));
+        let api_err = match self.fetch_json(LATEST_RELEASE_URL, &ua_check()).await {
+            Ok(value) => {
+                let release: GithubRelease =
+                    serde_json::from_value(value).map_err(|e| CoreError::msg(e.to_string()))?;
+                if release.draft {
+                    return Err(CoreError::msg("Latest GitHub release is a draft"));
+                }
+                return Ok(release);
+            }
+            Err(err) => err,
+        };
+        // API のレート制限・障害でも新版を見つけられるよう、API を使わない経路で再解決する
+        match fetch_latest_stable_via_web().await {
+            Ok(release) => {
+                tracing::warn!(error = %api_err, tag = %release.tag_name, "updater API failed; resolved latest via web redirect");
+                Ok(release)
+            }
+            Err(web_err) => {
+                tracing::warn!(error = %web_err, "updater web fallback failed");
+                Err(api_err)
+            }
         }
-        Ok(release)
     }
 
     async fn fetch_newest_from_list(
@@ -436,18 +466,40 @@ impl UpdaterService {
 
         let mut last_err = CoreError::msg("updater.fetchFailed");
         for attempt in 1..=FETCH_RETRIES {
-            match client
+            let cached = self.etags.lock().get(url).cloned();
+            let mut request = client
                 .get(url)
                 .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .send()
-                .await
-            {
+                .header("X-GitHub-Api-Version", "2022-11-28");
+            if let Some((etag, _)) = &cached {
+                request = request.header("If-None-Match", etag.as_str());
+            }
+            match request.send().await {
+                Ok(response) if response.status() == reqwest::StatusCode::NOT_MODIFIED => {
+                    if let Some((_, value)) = cached {
+                        return Ok(value);
+                    }
+                    last_err = CoreError::msg("updater API returned 304 without a cached body");
+                }
                 Ok(response) => match response.error_for_status() {
-                    Ok(ok) => match ok.json::<Value>().await {
-                        Ok(value) => return Ok(value),
-                        Err(err) => last_err = CoreError::msg(err.to_string()),
-                    },
+                    Ok(ok) => {
+                        let etag = ok
+                            .headers()
+                            .get(reqwest::header::ETAG)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string);
+                        match ok.json::<Value>().await {
+                            Ok(value) => {
+                                if let Some(etag) = etag {
+                                    self.etags
+                                        .lock()
+                                        .insert(url.to_string(), (etag, value.clone()));
+                                }
+                                return Ok(value);
+                            }
+                            Err(err) => last_err = CoreError::msg(err.to_string()),
+                        }
+                    }
                     Err(err) => last_err = CoreError::msg(err.to_string()),
                 },
                 Err(err) => last_err = CoreError::msg(err.to_string()),
@@ -552,6 +604,82 @@ impl UpdaterService {
     }
 }
 
+/// `/releases/latest` の 302 先（`/releases/tag/vX.Y.Z`）から版を取り、CI が付ける
+/// 既定名のインストーラーを HEAD で確かめる。API を使わないので本文（リリースノート）は無い。
+async fn fetch_latest_stable_via_web() -> CoreResult<GithubRelease> {
+    let no_redirect = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_millis(FETCH_TIMEOUT_MS))
+        .user_agent(ua_check())
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| CoreError::msg(e.to_string()))?;
+    let response = no_redirect
+        .get(LATEST_RELEASE_WEB_URL)
+        .send()
+        .await
+        .map_err(|e| CoreError::msg(e.to_string()))?;
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| CoreError::msg("latest release redirect missing"))?
+        .to_string();
+    let tag = location
+        .split("/releases/tag/")
+        .nth(1)
+        .and_then(|t| t.split(['?', '#', '/']).next())
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| CoreError::msg(format!("unexpected latest redirect: {location}")))?
+        .to_string();
+    let html_url = if location.starts_with("http") {
+        location
+    } else {
+        format!("https://github.com{location}")
+    };
+
+    let version = normalize_release_version(&tag);
+    let name = format!("Fledge_{version}_x64-setup.exe");
+    let url = format!("https://github.com/{OWNER}/{REPO}/releases/download/{tag}/{name}");
+    let head_client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_millis(FETCH_TIMEOUT_MS))
+        .user_agent(ua_check())
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .map_err(|e| CoreError::msg(e.to_string()))?;
+    let head = head_client
+        .head(&url)
+        .send()
+        .await
+        .map_err(|e| CoreError::msg(e.to_string()))?;
+    let assets = if head.status().is_success() {
+        let size = head
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|s| *s > 0);
+        vec![GithubReleaseAsset {
+            name,
+            browser_download_url: url,
+            size,
+            digest: None,
+        }]
+    } else {
+        Vec::new()
+    };
+
+    Ok(GithubRelease {
+        tag_name: tag,
+        html_url,
+        body: None,
+        assets,
+        draft: false,
+        prerelease: false,
+    })
+}
+
 fn effective_app_version() -> String {
     std::env::var("FLEDGE_DEV_APP_VERSION")
         .ok()
@@ -641,6 +769,7 @@ fn available_result(
       "nextVersion": next_version,
       "downloadUrl": asset.browser_download_url,
       "downloadSize": asset.size,
+      "downloadDigest": asset.digest,
       "releaseUrl": release.html_url,
       "releaseNotes": release_notes,
       "prerelease": is_prerelease,
@@ -680,10 +809,16 @@ fn pending_from_result(result: &Value) -> Option<PendingInstaller> {
         .unwrap_or("Fledge-setup.exe")
         .to_string();
     let expected_size = result.get("downloadSize").and_then(|v| v.as_u64());
+    let expected_sha256 = result
+        .get("downloadDigest")
+        .and_then(|v| v.as_str())
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .map(|hex| hex.to_ascii_lowercase());
     Some(PendingInstaller {
         download_url: url.to_string(),
         file_name,
         expected_size,
+        expected_sha256,
     })
 }
 
@@ -719,11 +854,13 @@ where
     let mut stream = response.bytes_stream();
     let mut file =
         fs::File::create(target).map_err(|_| CoreError::msg("updater.downloadFailed"))?;
+    let mut hasher = Sha256::new();
     let mut received: u64 = 0;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| CoreError::msg("updater.downloadFailed"))?;
         file.write_all(&chunk)
             .map_err(|_| CoreError::msg("updater.downloadFailed"))?;
+        hasher.update(&chunk);
         received += chunk.len() as u64;
         let percent = if total > 0.0 {
             Some(((received as f64 / total) * 100.0).min(99.0))
@@ -743,6 +880,14 @@ where
     }
     if let Some(expected) = pending.expected_size.filter(|s| *s >= MIN_INSTALLER_BYTES) {
         if actual != expected {
+            let _ = fs::remove_file(target);
+            return Err(CoreError::msg("updater.downloadFailed"));
+        }
+    }
+    if let Some(expected) = pending.expected_sha256.as_deref() {
+        let digest = hex::encode(hasher.finalize());
+        if digest != expected {
+            tracing::warn!(%digest, %expected, "updater installer sha256 mismatch");
             let _ = fs::remove_file(target);
             return Err(CoreError::msg("updater.downloadFailed"));
         }

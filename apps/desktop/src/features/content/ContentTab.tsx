@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+} from 'react'
 import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from '../../components/layout/fledgeUiScaleRoot'
+import {
+  getFledgeUiScaleRoot,
+  getLocalViewport,
+  viewportToLocalPx,
+} from '../../components/layout/fledgeUiScaleRoot'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -13,28 +25,42 @@ import {
   IconShare,
   IconTrash,
 } from '@tabler/icons-react'
-import type { ContentVersion, InstalledContent, InstanceProfile } from '@fledge/shared'
+import type {
+  ContentEnvironmentFilter,
+  ContentVersion,
+  InstalledContent,
+  InstanceProfile,
+} from '@fledge/shared'
 import { contentCategoriesForLoader, loaderToContentFilters } from '@fledge/shared'
+import { ContentProviderLabel, ContentProviderWatermark } from './ContentProviderBadge'
+import { EnvironmentBadges, EnvironmentLabel, sideSupported } from './ContentTags'
 import { fledgeApi } from '../../api/fledgeApi'
 import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Dialog } from '../../components/ui/Dialog'
 import { HoverTip } from '../../components/ui/HoverTip'
-import { ListPickDialog, type ListPickGroup, type ListPickItem } from '../../components/ui/ListPickDialog'
+import {
+  ListPickDialog,
+  type ListPickGroup,
+  type ListPickItem,
+} from '../../components/ui/ListPickDialog'
 import { Switch } from '../../components/ui/Switch'
 import {
   type ContentListFilter,
   parseContentFilter,
   writeContentFilter,
 } from '../../navigation/libraryDetailSearch'
-import { ContentCategoryIcon, ContentCategoryLabel, ContentFallbackIcon, ContentFilterAllLabel } from './contentCategoryIcons'
+import { asCatalogProvider } from './contentCatalogProviders'
+import {
+  ContentCategoryIcon,
+  ContentCategoryLabel,
+  ContentFallbackIcon,
+  ContentFilterAllLabel,
+} from './contentCategoryIcons'
 import { ContentShareDialog } from './ContentShareDialog'
 import { SlidingPillTabs } from '../../components/ui/SlidingPillTabs'
 import { useLaunchStore, useTransferStore } from '../../stores/appStores'
-import {
-  contentInstallingProjectIdsKey,
-  parseProjectIdsKey,
-} from '../transfers/transferSelectors'
+import { contentInstallingProjectIdsKey, parseProjectIdsKey } from '../transfers/transferSelectors'
 import { ContentDropOverlay, useContentFileDrop } from './ContentDropZone'
 import { isInstanceContentOpsLocked } from './instanceContentLock'
 import { mapWithConcurrency } from '../../utils/mapWithConcurrency'
@@ -80,6 +106,7 @@ export function ContentTab({ instance }: Props) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [shareItems, setShareItems] = useState<InstalledContent[] | null>(null)
   const [menu, setMenu] = useState<ContentMenuState>(null)
+  const [envFilter, setEnvFilter] = useState<ContentEnvironmentFilter | 'all'>('all')
   const menuRef = useRef<HTMLDivElement>(null)
   const [menuPos, setMenuPos] = useState({ x: 0, y: 0 })
   const selectAllRef = useRef<HTMLInputElement>(null)
@@ -89,10 +116,7 @@ export function ContentTab({ instance }: Props) {
     () => contentCategoriesForLoader(instance.loader),
     [instance.loader],
   )
-  const instanceLoaders = useMemo(
-    () => loaderToContentFilters(instance.loader),
-    [instance.loader],
-  )
+  const instanceLoaders = useMemo(() => loaderToContentFilters(instance.loader), [instance.loader])
 
   useEffect(() => {
     const browse = searchParams.get('browse') === '1'
@@ -146,10 +170,7 @@ export function ContentTab({ instance }: Props) {
   const installedQuery = useQuery({
     queryKey: ['content-installed', instance.id, listFilter],
     queryFn: () =>
-      fledgeApi.content.listInstalled(
-        instance.id,
-        listFilter === 'all' ? undefined : listFilter,
-      ),
+      fledgeApi.content.listInstalled(instance.id, listFilter === 'all' ? undefined : listFilter),
     placeholderData: keepPreviousData,
   })
 
@@ -264,7 +285,7 @@ export function ContentTab({ instance }: Props) {
       const useLoaders = item.category === 'mod' || item.category === 'modpack'
       return fledgeApi.content.listVersions({
         projectId: item.projectId,
-        provider: item.provider === 'folne' ? 'folne' : 'modrinth',
+        provider: asCatalogProvider(item.provider),
         gameVersion: instance.minecraftVersion,
         loaders: useLoaders ? instanceLoaders : [],
       })
@@ -274,10 +295,20 @@ export function ContentTab({ instance }: Props) {
   })
 
   const rawItems = installedQuery.data ?? []
-  const items = rawItems
+  const hasEnvMetadata = useMemo(
+    () => rawItems.some((item) => sideSupported(item.env?.client) || sideSupported(item.env?.server)),
+    [rawItems],
+  )
+  const items = useMemo(() => {
+    if (envFilter === 'all') return rawItems
+    return rawItems.filter((item) =>
+      envFilter === 'client' ? sideSupported(item.env?.client) : sideSupported(item.env?.server),
+    )
+  }, [rawItems, envFilter])
 
   useEffect(() => {
     setSelectedIds(new Set())
+    setEnvFilter('all')
   }, [listFilter, instance.id])
 
   useEffect(() => {
@@ -327,16 +358,9 @@ export function ContentTab({ instance }: Props) {
 
   const hasStableUpdate = (item: InstalledContent) =>
     item.provider !== 'local' &&
-    Boolean(
-      item.updateAvailable &&
-        item.latestVersionId &&
-        item.latestVersionType === 'release',
-    )
+    Boolean(item.updateAvailable && item.latestVersionId && item.latestVersionType === 'release')
 
-  const updatableItems = useMemo(
-    () => items.filter(hasStableUpdate),
-    [items],
-  )
+  const updatableItems = useMemo(() => items.filter(hasStableUpdate), [items])
   const hasUpdates = updatableItems.length > 0
 
   const openBulkUpdate = useCallback(async () => {
@@ -355,7 +379,7 @@ export function ContentTab({ instance }: Props) {
         const useLoaders = item.category === 'mod' || item.category === 'modpack'
         const versions = await fledgeApi.content.listVersions({
           projectId: item.projectId,
-          provider: item.provider === 'folne' ? 'folne' : 'modrinth',
+          provider: asCatalogProvider(item.provider),
           gameVersion: instance.minecraftVersion,
           loaders: useLoaders ? instanceLoaders : [],
         })
@@ -394,9 +418,10 @@ export function ContentTab({ instance }: Props) {
     const pad = 8
     const width = el?.offsetWidth ?? 180
     const height = el?.offsetHeight ?? 120
+    const viewport = getLocalViewport()
     setMenuPos({
-      x: Math.max(pad, Math.min(menu.x, window.innerWidth - width - pad)),
-      y: Math.max(pad, Math.min(menu.y, window.innerHeight - height - pad)),
+      x: Math.max(pad, Math.min(viewportToLocalPx(menu.x), viewport.width - width - pad)),
+      y: Math.max(pad, Math.min(viewportToLocalPx(menu.y), viewport.height - height - pad)),
     })
   }, [menu])
 
@@ -470,11 +495,7 @@ export function ContentTab({ instance }: Props) {
         items: [toItem(latestPrerelease, 'prerelease')],
       })
     }
-    if (
-      current &&
-      current.id !== latestStable?.id &&
-      current.id !== latestPrerelease?.id
-    ) {
+    if (current && current.id !== latestStable?.id && current.id !== latestPrerelease?.id) {
       groups.push({
         label: t('content.versionCurrent'),
         items: [toItem(current)],
@@ -581,6 +602,18 @@ export function ContentTab({ instance }: Props) {
             })),
           ]}
         />
+        {hasEnvMetadata ? (
+          <SlidingPillTabs
+            className="min-w-0"
+            activeId={envFilter}
+            onChange={(id) => setEnvFilter(id as ContentEnvironmentFilter | 'all')}
+            items={[
+              { id: 'all', label: <EnvironmentLabel env="all" /> },
+              { id: 'client', label: <EnvironmentLabel env="client" /> },
+              { id: 'server', label: <EnvironmentLabel env="server" /> },
+            ]}
+          />
+        ) : null}
         <div className="ml-auto flex shrink-0 flex-wrap gap-1">
           <Button
             variant={hasUpdates ? 'primary' : 'secondary'}
@@ -619,12 +652,17 @@ export function ContentTab({ instance }: Props) {
       ) : items.length === 0 ? (
         <div className="rounded-[var(--radius-md)] border border-dashed border-[var(--color-border)] px-3 py-6 text-center">
           {listFilter === 'all' ? (
-            <IconLayoutGrid size={22} className="mx-auto opacity-80 text-[var(--color-text-muted)]" />
+            <IconLayoutGrid
+              size={22}
+              className="mx-auto opacity-80 text-[var(--color-text-muted)]"
+            />
           ) : (
             <ContentCategoryIcon category={listFilter} size={22} className="mx-auto opacity-80" />
           )}
           <p className="mt-1.5 text-xs text-[var(--color-text-muted)]">
-            {listFilter === 'all' ? t('content.empty') : t('content.emptyFiltered')}
+            {envFilter !== 'all' || listFilter !== 'all'
+              ? t('content.emptyFiltered')
+              : t('content.empty')}
           </p>
           <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
             {contentOpsLocked ? t('content.opsLockedPreparing') : t('content.dropHint')}
@@ -719,7 +757,7 @@ export function ContentTab({ instance }: Props) {
                 <li
                   key={item.id}
                   className={[
-                    'flex cursor-pointer items-stretch border-b border-[var(--color-border)] transition-colors hover:bg-[var(--color-hover)]/60 [content-visibility:auto] [contain-intrinsic-size:auto_3.5rem]',
+                    'relative flex cursor-pointer items-stretch overflow-hidden border-b border-[var(--color-border)] transition-colors hover:bg-[var(--color-hover)]/60 [content-visibility:auto] [contain-intrinsic-size:auto_3.5rem]',
                     index % 2 === 1 ? 'bg-[var(--color-zebra)]' : 'bg-[var(--color-surface)]',
                     checked ? 'bg-[var(--color-accent-soft)]/35' : '',
                   ].join(' ')}
@@ -732,8 +770,9 @@ export function ContentTab({ instance }: Props) {
                     }
                   }}
                 >
+                  <ContentProviderWatermark provider={item.provider} size={88} />
                   <div
-                    className="flex shrink-0 items-center pl-3 pr-3"
+                    className="relative z-[1] flex shrink-0 items-center pl-3 pr-3"
                     onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => e.stopPropagation()}
                   >
@@ -745,7 +784,7 @@ export function ContentTab({ instance }: Props) {
                       onChange={() => toggleSelected(item.id)}
                     />
                   </div>
-                  <div className="flex min-w-0 flex-1 items-center gap-3 py-4 pl-1.5 pr-3">
+                  <div className="relative z-[1] flex min-w-0 flex-1 items-center gap-3 py-4 pl-1.5 pr-3">
                     {item.iconUrl &&
                     item.provider !== 'local' &&
                     !item.projectId.startsWith('pack:') ? (
@@ -762,27 +801,37 @@ export function ContentTab({ instance }: Props) {
                       <ContentFallbackIcon size={20} boxClassName="size-10" />
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium leading-snug">{item.name}</div>
-                      <div className="truncate text-xs leading-snug text-[var(--color-text-muted)]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="min-w-0 truncate text-sm font-medium leading-snug">
+                          {item.name}
+                        </div>
+                        <EnvironmentBadges
+                          client={item.env?.client}
+                          server={item.env?.server}
+                          size="sm"
+                          className="shrink-0"
+                        />
+                      </div>
+                      <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs leading-snug text-[var(--color-text-muted)]">
+                        <ContentProviderLabel provider={item.provider} />
                         {listFilter === 'all' ? (
-                          <>
-                            {t(`content.category.${item.category}`)}
-                            {' · '}
-                          </>
+                          <span className="truncate">{t(`content.category.${item.category}`)}</span>
                         ) : null}
-                        {item.versionNumber}
-                        {hasStableUpdate(item) && item.latestVersionNumber
-                          ? ` → ${item.latestVersionNumber}`
-                          : ''}
-                        {' · '}
-                        {t(`content.provider.${item.provider}`, {
-                          defaultValue: item.provider,
-                        })}
-                        {!item.enabled ? ` · ${t('content.disabled')}` : ''}
+                        <span className="truncate tabular-nums">
+                          {item.versionNumber}
+                          {hasStableUpdate(item) && item.latestVersionNumber
+                            ? ` → ${item.latestVersionNumber}`
+                            : ''}
+                        </span>
+                        {!item.enabled ? (
+                          <span className="rounded-full bg-[var(--color-text-muted)]/12 px-1.5 py-0.5 text-[10px] font-medium leading-none">
+                            {t('content.disabled')}
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1 py-4 pr-5">
+                  <div className="relative z-[1] flex shrink-0 items-center gap-1 py-4 pr-5">
                     <div className="mr-3">
                       <HoverTip
                         label={
@@ -971,52 +1020,54 @@ export function ContentTab({ instance }: Props) {
         }
       >
         {bulkTargets.length === 0 ? (
-          <p className="text-sm text-[var(--color-text-muted)]">{t('content.bulkUpdateStableEmpty')}</p>
+          <p className="text-sm text-[var(--color-text-muted)]">
+            {t('content.bulkUpdateStableEmpty')}
+          </p>
         ) : (
-        <ul className="max-h-[min(22rem,50vh)] space-y-2 overflow-y-auto pr-0.5">
-          {bulkTargets.map((target) => {
-            const item = target.item
-            return (
-            <li
-              key={item.id}
-              className="flex items-center gap-2.5 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-2.5 py-2"
-            >
-              {item.iconUrl && !item.projectId.startsWith('pack:') ? (
-                <img
-                  src={item.iconUrl}
-                  alt=""
-                  width={36}
-                  height={36}
-                  loading="lazy"
-                  decoding="async"
-                  className="size-9 shrink-0 rounded-[var(--radius-sm)] object-cover"
-                />
-              ) : (
-                <ContentFallbackIcon size={16} boxClassName="size-9" />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium text-[var(--color-text)]">
-                  {item.name}
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-[var(--color-text-muted)]">
-                  <span className="rounded bg-[var(--color-hover)] px-1.5 py-0.5 font-mono">
-                    {item.versionNumber}
-                  </span>
-                  <IconArrowUp
-                    size={12}
-                    stroke={2}
-                    className="rotate-90 text-[var(--color-accent)]"
-                    aria-hidden
-                  />
-                  <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 font-mono font-medium text-[var(--color-accent)]">
-                    {target.versionNumber}
-                  </span>
-                </div>
-              </div>
-            </li>
-            )
-          })}
-        </ul>
+          <ul className="max-h-[min(22rem,calc(50*var(--ui-vh)))] space-y-2 overflow-y-auto pr-0.5">
+            {bulkTargets.map((target) => {
+              const item = target.item
+              return (
+                <li
+                  key={item.id}
+                  className="flex items-center gap-2.5 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-2.5 py-2"
+                >
+                  {item.iconUrl && !item.projectId.startsWith('pack:') ? (
+                    <img
+                      src={item.iconUrl}
+                      alt=""
+                      width={36}
+                      height={36}
+                      loading="lazy"
+                      decoding="async"
+                      className="size-9 shrink-0 rounded-[var(--radius-sm)] object-cover"
+                    />
+                  ) : (
+                    <ContentFallbackIcon size={16} boxClassName="size-9" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-[var(--color-text)]">
+                      {item.name}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-[var(--color-text-muted)]">
+                      <span className="rounded bg-[var(--color-hover)] px-1.5 py-0.5 font-mono">
+                        {item.versionNumber}
+                      </span>
+                      <IconArrowUp
+                        size={12}
+                        stroke={2}
+                        className="rotate-90 text-[var(--color-accent)]"
+                        aria-hidden
+                      />
+                      <span className="rounded bg-[var(--color-accent-soft)] px-1.5 py-0.5 font-mono font-medium text-[var(--color-accent)]">
+                        {target.versionNumber}
+                      </span>
+                    </div>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
         )}
       </Dialog>
       <ConfirmDialog

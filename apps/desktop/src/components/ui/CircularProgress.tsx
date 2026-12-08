@@ -65,7 +65,7 @@ export const CircularProgress = memo(function CircularProgress({
       {showLabel ? (
         <span
           className={[
-            'tabular-nums text-[11px] font-semibold leading-none tracking-tight text-[var(--color-text)]',
+            'tabular-nums text-[11px] font-medium leading-none tracking-tight text-[var(--color-text)]',
             labelClassName,
           ]
             .filter(Boolean)

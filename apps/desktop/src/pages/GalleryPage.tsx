@@ -89,12 +89,10 @@ export default function GalleryPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      <h1 className="shrink-0 text-lg font-semibold text-[var(--color-text)]">
+      <h1 className="shrink-0 text-lg font-medium text-[var(--color-text)]">
         {t('gallery.title')}
       </h1>
-      <p className="shrink-0 text-xs text-[var(--color-text-muted)]">
-        {t('gallery.hint')}
-      </p>
+      <p className="shrink-0 text-xs text-[var(--color-text-muted)]">{t('gallery.hint')}</p>
       <ScreenshotGallery
         entries={entries}
         pending={instancesQuery.isPending || (mediaPending && entries.length === 0)}

@@ -1,4 +1,5 @@
 use crate::error::CoreResult;
+use crate::fs_atomic::write_atomic;
 use crate::paths::PathLayout;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -21,6 +22,7 @@ fn default_settings() -> Value {
       "launcherWindowHeight": 720,
       "uiScale": "normal",
       "uiScaleVersion": 3,
+      "libraryCardSize": 3,
       "startupPage": "home",
       "themeFamily": "standard",
       "themeMode": "light",
@@ -30,6 +32,7 @@ fn default_settings() -> Value {
       "themeColor": { "r": 255, "g": 255, "b": 255 },
       "themeAccentColor": { "r": 91, "g": 164, "b": 217 },
       "hardwareAcceleration": true,
+      "sandboxEnabled": false,
       "minimizeOnLaunch": false,
       "focusOnGameExit": false,
       "discordRichPresence": false,
@@ -53,6 +56,8 @@ fn default_settings() -> Value {
 pub struct SettingsStore {
     layout: PathLayout,
     cache: Mutex<Option<Value>>,
+    /// 読み込み→マージ→保存を直列化する（`cache` だけでは同時 `set` の取りこぼしを防げない）
+    write_lock: Mutex<()>,
 }
 
 impl SettingsStore {
@@ -60,6 +65,7 @@ impl SettingsStore {
         Self {
             layout,
             cache: Mutex::new(None),
+            write_lock: Mutex::new(()),
         }
     }
 
@@ -68,6 +74,14 @@ impl SettingsStore {
     }
 
     pub fn get(&self) -> CoreResult<Value> {
+        if let Some(cached) = self.cache.lock().clone() {
+            return Ok(cached);
+        }
+        let _guard = self.write_lock.lock();
+        self.load_locked()
+    }
+
+    fn load_locked(&self) -> CoreResult<Value> {
         if let Some(cached) = self.cache.lock().clone() {
             return Ok(cached);
         }
@@ -90,7 +104,8 @@ impl SettingsStore {
     }
 
     pub fn set(&self, partial: Value) -> CoreResult<Value> {
-        let mut current = self.get()?;
+        let _guard = self.write_lock.lock();
+        let mut current = self.load_locked()?;
         // オブジェクト全体を差し替えるキー（deep merge だと空 {} でも子キーが残る）
         const REPLACE_ROOT_KEYS: &[&str] = &[
             "minecraftInitialSettings",
@@ -114,16 +129,15 @@ impl SettingsStore {
 
     pub fn reset(&self) -> CoreResult<Value> {
         // ウェルカム／利用規約は完全リセット時のみ再表示する。設定リセットでは完了フラグを残す。
-        let previous = self.get().ok();
+        // スキン選択は Electron 0.4 と同様に既定へ戻す（アカウント／Java は触らない）。
+        let _guard = self.write_lock.lock();
+        let previous = self.load_locked().ok();
         let mut settings = default_settings();
         if let (Some(prev), Some(obj)) = (previous.as_ref(), settings.as_object_mut()) {
             for key in [
                 "installOnboardingCompleted",
                 "termsAcceptedInApp",
                 "privacyNoticeAcknowledged",
-                "selectedSkinId",
-                "skinModel",
-                "skinCapeIds",
             ] {
                 if let Some(v) = prev.get(key) {
                     obj.insert(key.into(), v.clone());
@@ -139,17 +153,14 @@ impl SettingsStore {
     }
 
     pub fn reload(&self) -> CoreResult<Value> {
+        let _guard = self.write_lock.lock();
         self.clear_cache();
-        self.get()
+        self.load_locked()
     }
 
     fn save(&self, settings: &Value) -> CoreResult<()> {
-        let path = self.file_path();
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let pretty = serde_json::to_string_pretty(settings)?;
-        fs::write(&path, pretty)?;
+        write_atomic(&self.file_path(), pretty.as_bytes())?;
         *self.cache.lock() = Some(settings.clone());
         Ok(())
     }
@@ -284,6 +295,27 @@ impl SettingsStore {
             dirty = true;
         }
 
+        // インスタンスカードサイズ: 旧 string → 1〜5 の数値
+        match obj.get("libraryCardSize").cloned() {
+            Some(Value::String(s)) => {
+                let n = match s.as_str() {
+                    "compact" => 2,
+                    "large" => 4,
+                    _ => 3,
+                };
+                obj.insert("libraryCardSize".into(), Value::from(n));
+                dirty = true;
+            }
+            Some(Value::Number(n)) => {
+                let v = n.as_i64().unwrap_or(3).clamp(1, 5) as i64;
+                if n.as_i64() != Some(v) {
+                    obj.insert("libraryCardSize".into(), Value::from(v));
+                    dirty = true;
+                }
+            }
+            _ => {}
+        }
+
         // UIサイズ: minimal→compact / 旧 normal(1.0)→一時 large → 標準を normal(1.0) に戻す
         let version = obj
             .get("uiScaleVersion")
@@ -342,5 +374,38 @@ fn deep_merge(target: &mut Value, patch: &Value) {
             }
         }
         (t, p) => *t = p.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::resolve_path_layout;
+    use std::sync::Arc;
+
+    #[test]
+    fn concurrent_set_keeps_every_key() {
+        let root = std::env::temp_dir().join(format!("fledge-settings-{}", uuid::Uuid::new_v4().simple()));
+        let store = Arc::new(SettingsStore::new(resolve_path_layout(&root, &root)));
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let store = Arc::clone(&store);
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        store.set(json!({ format!("k{t}_{i}"): i })).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for th in threads {
+            th.join().unwrap();
+        }
+        let on_disk = store.reload().unwrap();
+        let missing = (0..8)
+            .flat_map(|t| (0..25).map(move |i| format!("k{t}_{i}")))
+            .filter(|k| on_disk.get(k).is_none())
+            .count();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(missing, 0, "lost {missing} of 200 concurrent settings updates");
     }
 }

@@ -237,6 +237,7 @@ impl FolneProvider {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string()),
             size: data.get("size").and_then(|v| v.as_u64()),
+            env: None,
         })
     }
 }

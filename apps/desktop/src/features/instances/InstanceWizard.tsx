@@ -3,9 +3,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useTranslation } from 'react-i18next'
 import { IconInfoCircle, IconRefresh } from '@tabler/icons-react'
 import {
-  DEFAULT_INSTANCE_ICON_PRESET,
   type CreateInstanceInput,
   type InstanceIconPreset,
+  type InstanceProfile,
   type Loader,
 } from '@fledge/shared'
 import { fledgeApi } from '../../api/fledgeApi'
@@ -19,6 +19,7 @@ import {
 import { Switch } from '../../components/ui/Switch'
 import { TextField } from '../../components/ui/TextField'
 import { InstanceIcon } from './InstanceIcon'
+import { randomInstanceIconPreset } from './instanceBackdrops'
 import { InstanceIconCustomizeDialog, type InstanceIconFilePick } from './instanceIconPresets'
 import {
   defaultInstanceName,
@@ -53,7 +54,7 @@ export function InstanceWizard({ open, onClose, onBack, title }: Props) {
   const [otherLoaderVersion, setOtherLoaderVersion] = useState('')
   const [includeSnapshots, setIncludeSnapshots] = useState(false)
   const [icon, setIcon] = useState<InstanceIconFilePick | null>(null)
-  const [iconPreset, setIconPreset] = useState<InstanceIconPreset>(DEFAULT_INSTANCE_ICON_PRESET)
+  const [iconPreset, setIconPreset] = useState<InstanceIconPreset>(() => randomInstanceIconPreset())
   const [iconOpen, setIconOpen] = useState(false)
   const [versionPickOpen, setVersionPickOpen] = useState(false)
   const [loaderPickOpen, setLoaderPickOpen] = useState(false)
@@ -101,7 +102,7 @@ export function InstanceWizard({ open, onClose, onBack, title }: Props) {
     setLoaderPickOpen(false)
     setLoaderVersionPickOpen(false)
     setVersionInfoOpen(false)
-    setIconPreset(DEFAULT_INSTANCE_ICON_PRESET)
+    setIconPreset(randomInstanceIconPreset())
     setIcon((prev) => {
       if (prev) URL.revokeObjectURL(prev.previewUrl)
       return null
@@ -136,13 +137,7 @@ export function InstanceWizard({ open, onClose, onBack, title }: Props) {
     if (!pool.length) return
     if (minecraftVersion && pool.some((v) => v.id === minecraftVersion)) return
     setMinecraftVersion(pool[0]!.id)
-  }, [
-    loader,
-    allowedMcIds,
-    loaderGamesQuery.isError,
-    filteredMcVersions,
-    minecraftVersion,
-  ])
+  }, [loader, allowedMcIds, loaderGamesQuery.isError, filteredMcVersions, minecraftVersion])
 
   useEffect(() => {
     setOtherLoaderVersion('')
@@ -231,11 +226,18 @@ export function InstanceWizard({ open, onClose, onBack, title }: Props) {
 
   const createMutation = useMutation({
     mutationFn: (input: CreateInstanceInput) => fledgeApi.instances.create(input),
-    onSuccess: async (profile) => {
-      await fledgeApi.settings.set({ selectedInstanceId: profile.id })
-      await queryClient.invalidateQueries({ queryKey: ['instances'] })
-      await queryClient.invalidateQueries({ queryKey: ['settings'] })
+    onSuccess: (profile) => {
+      // ダイアログを即閉じ、一覧更新と準備は裏で進める
       onClose()
+      queryClient.setQueryData<InstanceProfile[]>(['instances'], (prev) => {
+        if (!prev) return [profile]
+        if (prev.some((p) => p.id === profile.id)) return prev
+        return [...prev, profile]
+      })
+      void queryClient.invalidateQueries({ queryKey: ['instances'] })
+      void fledgeApi.settings
+        .set({ selectedInstanceId: profile.id })
+        .finally(() => void queryClient.invalidateQueries({ queryKey: ['settings'] }))
       void fledgeApi.launch.prepare(profile.id).catch(() => {
         // 状態イベントでエラー表示
       })
@@ -267,9 +269,7 @@ export function InstanceWizard({ open, onClose, onBack, title }: Props) {
             loaderVersion: needsLoaderVersion ? resolvedLoaderVersion : undefined,
             memoryMaxMb: settingsQuery.data?.defaultMemoryMaxMb ?? 4096,
             jvmArgs: settingsQuery.data?.defaultJvmArgs ?? [],
-            icon: icon
-              ? { bytes: icon.bytes, originalName: icon.originalName }
-              : undefined,
+            icon: icon ? { bytes: icon.bytes, originalName: icon.originalName } : undefined,
             iconPreset: icon ? undefined : iconPreset,
           })
         }
@@ -282,180 +282,185 @@ export function InstanceWizard({ open, onClose, onBack, title }: Props) {
   return (
     <>
       <Dialog
-      open={open}
-      title={title ?? t('instances.create')}
-      onClose={() => {
-        if (
-          createMutation.isPending ||
-          iconOpen ||
-          versionPickOpen ||
-          loaderPickOpen ||
-          loaderVersionPickOpen ||
-          versionInfoOpen
-        ) return
-        onClose()
-      }}
-      dismissible={!createMutation.isPending}
-      footer={footer}
-      size="lg"
-      scrollable
-      fixedHeight
-    >
-      <div className="flex flex-col gap-4">
-        <div className="flex items-start gap-4">
-          <div className="flex shrink-0 flex-col items-center gap-2">
-            <span className="text-sm font-medium">{t('instances.icon')}</span>
-            <button
+        open={open}
+        title={title ?? t('instances.create')}
+        onClose={() => {
+          if (
+            createMutation.isPending ||
+            iconOpen ||
+            versionPickOpen ||
+            loaderPickOpen ||
+            loaderVersionPickOpen ||
+            versionInfoOpen
+          )
+            return
+          onClose()
+        }}
+        dismissible={!createMutation.isPending}
+        footer={footer}
+        size="lg"
+        scrollable
+        fixedHeight
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-start gap-4">
+            <div className="flex shrink-0 flex-col items-center gap-2">
+              <span className="text-sm font-medium">{t('instances.icon')}</span>
+              <button
+                type="button"
+                className="rounded-[var(--radius-md)] outline-none ring-[var(--color-accent)] hover:ring-2 focus-visible:ring-2"
+                onClick={() => setIconOpen(true)}
+                aria-label={t('instances.iconCustomize')}
+              >
+                <InstanceIcon previewSrc={icon?.previewUrl} preset={iconPreset} size="lg" />
+              </button>
+              <span className="text-xs text-[var(--color-text-muted)]">
+                {t('instances.iconChangePreset')}
+              </span>
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col gap-3">
+              <TextField
+                label={t('instances.name')}
+                value={name}
+                placeholder={autoName}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={64}
+              />
+              <ListPickField
+                label={t('instances.loader')}
+                valueLabel={t(`instances.loader.${loader}`)}
+                compact
+                onClick={() => setLoaderPickOpen(true)}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1">
+              <h3 className="text-sm font-medium text-[var(--color-text)]">
+                {t('instances.version')}
+              </h3>
+              <button
+                type="button"
+                className="flex size-7 shrink-0 items-center justify-center rounded-full text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]"
+                aria-label={t('instances.versionInfo.infoAria')}
+                onClick={() => setVersionInfoOpen(true)}
+              >
+                <IconInfoCircle size={16} stroke={1.7} />
+              </button>
+            </div>
+            <Button
               type="button"
-              className="rounded-[var(--radius-md)] outline-none ring-[var(--color-accent)] hover:ring-2 focus-visible:ring-2"
-              onClick={() => setIconOpen(true)}
-              aria-label={t('instances.iconCustomize')}
+              variant="ghost"
+              className="px-2"
+              disabled={refreshMutation.isPending}
+              onClick={() => refreshMutation.mutate()}
             >
-              <InstanceIcon previewSrc={icon?.previewUrl} preset={iconPreset} size="lg" />
-            </button>
-            <span className="text-xs text-[var(--color-text-muted)]">
-              {t('instances.iconChangePreset')}
-            </span>
-          </div>
-
-          <div className="flex min-w-0 flex-1 flex-col gap-3">
-            <TextField
-              label={t('instances.name')}
-              value={name}
-              placeholder={autoName}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={64}
-            />
-            <ListPickField
-              label={t('instances.loader')}
-              valueLabel={t(`instances.loader.${loader}`)}
-              compact
-              onClick={() => setLoaderPickOpen(true)}
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1">
-            <h3 className="text-sm font-medium text-[var(--color-text)]">{t('instances.version')}</h3>
-            <button
-              type="button"
-              className="flex size-7 shrink-0 items-center justify-center rounded-full text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]"
-              aria-label={t('instances.versionInfo.infoAria')}
-              onClick={() => setVersionInfoOpen(true)}
-            >
-              <IconInfoCircle size={16} stroke={1.7} />
-            </button>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            className="px-2"
-            disabled={refreshMutation.isPending}
-            onClick={() => refreshMutation.mutate()}
-          >
-            <IconRefresh size={16} stroke={1.75} />
-            {t('instances.refreshVersions')}
-          </Button>
-        </div>
-
-        {offline ? (
-          <p className="rounded-[var(--radius-sm)] bg-[var(--color-accent-soft)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
-            {t('instances.versionsOffline')}
-          </p>
-        ) : null}
-
-        {versionsQuery.isLoading ? (
-          <p className="text-sm text-[var(--color-text-muted)]">{t('instances.versionsLoading')}</p>
-        ) : versionsQuery.isError ? (
-          <div className="space-y-2">
-            <p className="text-sm text-[var(--color-danger)]">{t('instances.versionsError')}</p>
-            <Button type="button" onClick={() => void versionsQuery.refetch()}>
-              {t('common.retry')}
+              <IconRefresh size={16} stroke={1.75} />
+              {t('instances.refreshVersions')}
             </Button>
           </div>
-        ) : (
-          <>
-            <ListPickField
-              valueLabel={minecraftVersion || t('instances.pickVersion')}
-              disabled={versionsQuery.isLoading}
-              compact
-              onClick={() => setVersionPickOpen(true)}
-            />
-          </>
-        )}
 
-        {needsLoaderVersion ? (
-          <div className="flex flex-col gap-3">
-            <fieldset className="flex flex-col gap-2">
-              <legend className="text-sm font-medium">{t('instances.loaderChannel')}</legend>
-              <div className="flex flex-wrap gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] p-1">
-                {CHANNELS.map((channel) => {
-                  const on = loaderChannel === channel
-                  return (
-                    <button
-                      key={channel}
-                      type="button"
-                      className={[
-                        'flex-1 rounded-[var(--radius-sm)] px-3 py-1.5 text-sm transition',
-                        on
-                          ? 'bg-[var(--color-selection-soft)] font-medium text-[var(--color-selection)]'
-                          : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]',
-                      ].join(' ')}
-                      onClick={() => setLoaderChannel(channel)}
-                    >
-                      {t(`instances.loaderChannel.${channel}`)}
-                    </button>
-                  )
-                })}
-              </div>
-            </fieldset>
+          {offline ? (
+            <p className="rounded-[var(--radius-sm)] bg-[var(--color-accent-soft)] px-3 py-2 text-xs text-[var(--color-text-muted)]">
+              {t('instances.versionsOffline')}
+            </p>
+          ) : null}
 
-            {loadersQuery.isFetching ? (
-              <p className="text-sm text-[var(--color-text-muted)]">
-                {t('instances.loaderVersionsLoading')}
-              </p>
-            ) : loadersQuery.isError ? (
-              <div className="space-y-2">
-                <p className="text-sm text-[var(--color-danger)]">
-                  {t('instances.loaderVersionsError')}
-                </p>
-                <Button type="button" onClick={() => void loadersQuery.refetch()}>
-                  {t('common.retry')}
-                </Button>
-              </div>
-            ) : loaderVersions.length === 0 ? (
-              <p className="text-sm text-[var(--color-text-muted)]">
-                {t('instances.loaderVersionsEmpty')}
-              </p>
-            ) : loaderChannel === 'other' ? (
+          {versionsQuery.isLoading ? (
+            <p className="text-sm text-[var(--color-text-muted)]">
+              {t('instances.versionsLoading')}
+            </p>
+          ) : versionsQuery.isError ? (
+            <div className="space-y-2">
+              <p className="text-sm text-[var(--color-danger)]">{t('instances.versionsError')}</p>
+              <Button type="button" onClick={() => void versionsQuery.refetch()}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : (
+            <>
               <ListPickField
-                label={t('instances.loaderVersion')}
-                valueLabel={
-                  otherVersionOptions.find((o) => o.value === otherLoaderVersion)?.label ??
-                  otherLoaderVersion
-                }
+                valueLabel={minecraftVersion || t('instances.pickVersion')}
+                disabled={versionsQuery.isLoading}
                 compact
-                onClick={() => setLoaderVersionPickOpen(true)}
+                onClick={() => setVersionPickOpen(true)}
               />
-            ) : (
-              <p className="text-xs text-[var(--color-text-muted)]">
-                {t(`instances.loaderChannelHint.${loaderChannel}`, {
-                  version: resolvedLoaderVersion ?? '—',
-                })}
-              </p>
-            )}
-          </div>
-        ) : null}
+            </>
+          )}
 
-        {createMutation.isError ? (
-          <p className="text-sm text-[var(--color-danger)]">
-            {createMutation.error instanceof Error
-              ? createMutation.error.message
-              : t('launch.error.generic')}
-          </p>
-        ) : null}
-      </div>
+          {needsLoaderVersion ? (
+            <div className="flex flex-col gap-3">
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-sm font-medium">{t('instances.loaderChannel')}</legend>
+                <div className="flex flex-wrap gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] p-1">
+                  {CHANNELS.map((channel) => {
+                    const on = loaderChannel === channel
+                    return (
+                      <button
+                        key={channel}
+                        type="button"
+                        className={[
+                          'flex-1 rounded-[var(--radius-sm)] px-3 py-1.5 text-sm transition',
+                          on
+                            ? 'bg-[var(--color-selection-soft)] font-medium text-[var(--color-selection)]'
+                            : 'text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]',
+                        ].join(' ')}
+                        onClick={() => setLoaderChannel(channel)}
+                      >
+                        {t(`instances.loaderChannel.${channel}`)}
+                      </button>
+                    )
+                  })}
+                </div>
+              </fieldset>
+
+              {loadersQuery.isFetching ? (
+                <p className="text-sm text-[var(--color-text-muted)]">
+                  {t('instances.loaderVersionsLoading')}
+                </p>
+              ) : loadersQuery.isError ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-[var(--color-danger)]">
+                    {t('instances.loaderVersionsError')}
+                  </p>
+                  <Button type="button" onClick={() => void loadersQuery.refetch()}>
+                    {t('common.retry')}
+                  </Button>
+                </div>
+              ) : loaderVersions.length === 0 ? (
+                <p className="text-sm text-[var(--color-text-muted)]">
+                  {t('instances.loaderVersionsEmpty')}
+                </p>
+              ) : loaderChannel === 'other' ? (
+                <ListPickField
+                  label={t('instances.loaderVersion')}
+                  valueLabel={
+                    otherVersionOptions.find((o) => o.value === otherLoaderVersion)?.label ??
+                    otherLoaderVersion
+                  }
+                  compact
+                  onClick={() => setLoaderVersionPickOpen(true)}
+                />
+              ) : (
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  {t(`instances.loaderChannelHint.${loaderChannel}`, {
+                    version: resolvedLoaderVersion ?? '—',
+                  })}
+                </p>
+              )}
+            </div>
+          ) : null}
+
+          {createMutation.isError ? (
+            <p className="text-sm text-[var(--color-danger)]">
+              {createMutation.error instanceof Error
+                ? createMutation.error.message
+                : t('launch.error.generic')}
+            </p>
+          ) : null}
+        </div>
       </Dialog>
       <Dialog
         open={versionInfoOpen}

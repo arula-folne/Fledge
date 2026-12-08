@@ -58,6 +58,7 @@ export function UpdateAvailableBanner() {
   const refreshIconRef = useRef<SVGSVGElement | null>(null)
   const refreshSpinRef = useRef<Animation | null>(null)
   const bootRetryDoneRef = useRef(false)
+  const failedNoticeShownRef = useRef(false)
 
   const updateQuery = useQuery({
     queryKey: ['updater', 'check', channel],
@@ -65,6 +66,12 @@ export function UpdateAvailableBanner() {
     staleTime: 12 * 1000,
     refetchOnWindowFocus: true,
     refetchOnMount: 'always',
+  })
+
+  const startupQuery = useQuery({
+    queryKey: ['app-startup-info'],
+    queryFn: () => fledgeApi.app.getStartupInfo(),
+    staleTime: Infinity,
   })
 
   // 起動直後の一瞬失敗 / 古い up-to-date を拾ったとき、1 回だけ force で取り直す
@@ -99,11 +106,7 @@ export function UpdateAvailableBanner() {
       if (e.messageKey === 'updater.downloading') {
         setPhase('downloading')
         const next =
-          typeof e.percent === 'number'
-            ? e.percent
-            : e.total > 0
-              ? (e.current / e.total) * 100
-              : 0
+          typeof e.percent === 'number' ? e.percent : e.total > 0 ? (e.current / e.total) * 100 : 0
         setPercent((prev) => {
           const rounded = Math.round(next)
           return Math.round(prev) === rounded ? prev : rounded
@@ -156,6 +159,18 @@ export function UpdateAvailableBanner() {
     setPercent(0)
     setPrompt({ channel, result })
   }
+
+  // 前回の更新が適用されず旧版のまま起動した: 黙って放置せず、その場で再試行を促す
+  const updateFailed = startupQuery.data?.updateFailed
+  useEffect(() => {
+    if (failedNoticeShownRef.current || !updateFailed || !showUpdate || !update) return
+    if (applying || prompt) return
+    failedNoticeShownRef.current = true
+    setPhase('idle')
+    setPercent(0)
+    setPrompt({ channel, result: update })
+    setApplyError(t('updater.previousAttemptFailed'))
+  }, [applying, channel, prompt, showUpdate, t, update, updateFailed])
   const closeDialog = () => {
     if (applying) return
     setPrompt(null)
@@ -191,10 +206,7 @@ export function UpdateAvailableBanner() {
     const icon = refreshIconRef.current
     if (icon) {
       refreshSpinRef.current = icon.animate(
-        [
-          { transform: 'rotate(0deg)' },
-          { transform: `rotate(${-360 * REFRESH_SPIN_TURNS}deg)` },
-        ],
+        [{ transform: 'rotate(0deg)' }, { transform: `rotate(${-360 * REFRESH_SPIN_TURNS}deg)` }],
         {
           duration: REFRESH_SPIN_DURATION_MS,
           iterations: Infinity,
@@ -241,14 +253,13 @@ export function UpdateAvailableBanner() {
           ? t('updater.restarting')
           : null
 
-  const checkTitle =
-    checking
-      ? t('header.checkForUpdatesChecking')
-      : checkFeedback === 'up-to-date'
-        ? t('header.updateUpToDate')
-        : checkFeedback === 'failed'
-          ? t('header.updateCheckFailed')
-          : t('header.checkForUpdates')
+  const checkTitle = checking
+    ? t('header.checkForUpdatesChecking')
+    : checkFeedback === 'up-to-date'
+      ? t('header.updateUpToDate')
+      : checkFeedback === 'failed'
+        ? t('header.updateCheckFailed')
+        : t('header.checkForUpdates')
 
   return (
     <>
@@ -334,14 +345,12 @@ export function UpdateAvailableBanner() {
                 percent={percent > 0 ? percent : 0}
                 size={88}
                 strokeWidth={5}
-                labelClassName="text-sm font-semibold"
+                labelClassName="text-sm font-medium"
               />
               <div className="space-y-1.5 text-center">
                 <p className="font-medium">{phaseLabel}</p>
                 <p className="text-sm text-[var(--color-text-muted)]">
-                  {phase === 'restarting'
-                    ? t('updater.restartingHint')
-                    : t('updater.progressHint')}
+                  {phase === 'restarting' ? t('updater.restartingHint') : t('updater.progressHint')}
                 </p>
               </div>
             </div>
@@ -352,7 +361,7 @@ export function UpdateAvailableBanner() {
                   {t('header.updateChangelog')}
                 </p>
                 {prompt?.result.releaseNotes?.trim() ? (
-                  <div className="max-h-[min(55vh,28rem)] overflow-auto pr-1">
+                  <div className="max-h-[min(calc(55*var(--ui-vh)),28rem)] overflow-auto pr-1">
                     <MarkdownBody
                       text={prompt.result.releaseNotes.trim()}
                       className="changelog-plain text-[15px] leading-relaxed"
@@ -370,9 +379,7 @@ export function UpdateAvailableBanner() {
             </>
           )}
 
-          {applyError ? (
-            <p className="text-[var(--color-danger)]">{applyError}</p>
-          ) : null}
+          {applyError ? <p className="text-[var(--color-danger)]">{applyError}</p> : null}
         </div>
       </Dialog>
     </>

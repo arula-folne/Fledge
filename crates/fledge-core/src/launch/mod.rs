@@ -3,6 +3,7 @@
 mod args;
 mod options_guard;
 mod process;
+mod sandbox;
 
 pub use args::{supports_session_host, LaunchCredentials};
 
@@ -216,19 +217,9 @@ impl LaunchOrchestrator {
                 .get("minecraftVersion")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            self.emit_phase(&session_id, "java", "launch.phase.java");
-            self.emit_progress(&session_id, 1.0, 2.0, Some(10.0), "launch.phase.java");
-            let java_path = self.java.ensure_java(mc, &session_id).await?;
-            if abort.load(Ordering::SeqCst) {
-                return Err(CoreError::msg("download.cancelled"));
-            }
-
             self.emit_phase(&session_id, "install", "launch.phase.install");
-            self.emit_progress(&session_id, 2.0, 2.0, Some(40.0), "launch.phase.install");
-            let _ = self
-                .minecraft
-                .ensure_installed(&profile, &session_id, Some(&java_path))
-                .await?;
+            self.emit_progress(&session_id, 1.0, 2.0, Some(10.0), "launch.phase.install");
+            self.ensure_java_and_game(&profile, mc, &session_id).await?;
             if abort.load(Ordering::SeqCst) {
                 return Err(CoreError::msg("download.cancelled"));
             }
@@ -334,6 +325,36 @@ impl LaunchOrchestrator {
         }
     }
 
+    /// Java and game files download concurrently. `join!` (not `try_join!`) so
+    /// an early Java failure never drops the install mid-way with its in-flight key held.
+    async fn ensure_java_and_game(
+        &self,
+        profile: &Value,
+        mc: &str,
+        session_id: &str,
+    ) -> CoreResult<(String, String)> {
+        if !self.minecraft.needs_java_to_install(profile) {
+            let (java, version) = tokio::join!(
+                self.java.ensure_java(mc, session_id),
+                self.minecraft.ensure_installed(profile, session_id, None),
+            );
+            return Ok((java?, version?));
+        }
+
+        let vanilla = json!({ "minecraftVersion": mc, "loader": "vanilla" });
+        let (java, base) = tokio::join!(
+            self.java.ensure_java(mc, session_id),
+            self.minecraft.ensure_installed(&vanilla, session_id, None),
+        );
+        let java = java?;
+        base?;
+        let version = self
+            .minecraft
+            .ensure_installed(profile, session_id, Some(&java))
+            .await?;
+        Ok((java, version))
+    }
+
     async fn start_inner(
         &self,
         session_id: &str,
@@ -400,19 +421,9 @@ impl LaunchOrchestrator {
             None
         };
 
-        self.emit_phase(session_id, "java", "launch.phase.java");
-        self.emit_progress(session_id, 2.0, 4.0, None, "launch.phase.java");
-        let java_path = self.java.ensure_java(&mc, session_id).await?;
-        if abort.load(Ordering::SeqCst) {
-            return Err(CoreError::msg("download.cancelled"));
-        }
-
         self.emit_phase(session_id, "install", "launch.phase.install");
-        self.emit_progress(session_id, 3.0, 4.0, None, "launch.phase.install");
-        let version_id = self
-            .minecraft
-            .ensure_installed(profile, session_id, Some(&java_path))
-            .await?;
+        self.emit_progress(session_id, 2.0, 4.0, None, "launch.phase.install");
+        let (_, version_id) = self.ensure_java_and_game(profile, &mc, session_id).await?;
         if abort.load(Ordering::SeqCst) {
             return Err(CoreError::msg("download.cancelled"));
         }
@@ -480,7 +491,7 @@ impl LaunchOrchestrator {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        let cmd = build_java_command(&LaunchArgInput {
+        let launch_input = LaunchArgInput {
             java_path: resolved_java,
             version_id: version_id.clone(),
             minecraft_root: self.minecraft.minecraft_root(),
@@ -493,9 +504,16 @@ impl LaunchOrchestrator {
             display,
             fledge_discord_rpc: fledge_discord,
             session_host,
-        });
+        };
 
-        let mut game = GameProcess::spawn(&cmd, &instance_dir)?;
+        let mut game = if sandbox::sandbox_enabled_from_settings(&settings) {
+            tracing::info!("launching Minecraft inside OS sandbox");
+            let sandboxed = sandbox::spawn_sandboxed_minecraft(&launch_input).await?;
+            GameProcess::from_sandbox(sandboxed)
+        } else {
+            let cmd = build_java_command(&launch_input);
+            GameProcess::spawn(&cmd, &instance_dir)?
+        };
         let os_pid = game.id();
         let stdout = game.take_stdout();
         let stderr = game.take_stderr();
@@ -709,6 +727,48 @@ impl LaunchOrchestrator {
         }
         if let Some(child) = child {
             spawn_kill(child);
+        }
+    }
+
+    /// Stop every preparing / running session (factory reset, uninstall).
+    pub fn stop_all(&self) {
+        let preparing: Vec<String> = {
+            let sessions = self.sessions.lock();
+            sessions
+                .values()
+                .filter(|s| s.state == SessionState::Preparing)
+                .map(|s| s.id.clone())
+                .collect()
+        };
+        for id in preparing {
+            self.cancel(Some(&id));
+        }
+
+        let targets: Vec<(Option<Arc<AsyncMutex<GameProcess>>>, Option<u32>)> = {
+            let mut sessions = self.sessions.lock();
+            sessions
+                .values_mut()
+                .filter(|s| {
+                    matches!(
+                        s.state,
+                        SessionState::Launching | SessionState::Running
+                    ) || s.child.is_some()
+                        || s.os_pid.is_some()
+                })
+                .map(|s| {
+                    s.guard_cancel.store(true, Ordering::SeqCst);
+                    s.killed_by_user.store(true, Ordering::SeqCst);
+                    (s.child.clone(), s.os_pid)
+                })
+                .collect()
+        };
+        for (child, pid) in targets {
+            if let Some(pid) = pid {
+                force_kill_pid(pid);
+            }
+            if let Some(child) = child {
+                spawn_kill(child);
+            }
         }
     }
 

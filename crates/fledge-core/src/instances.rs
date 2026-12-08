@@ -1,11 +1,14 @@
 use crate::error::{CoreError, CoreResult};
+use crate::fs_atomic::write_atomic;
 use crate::paths::PathLayout;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Utc;
+use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use uuid::Uuid;
 
 const ICON_EXTS: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];
@@ -22,11 +25,23 @@ const SUBFOLDERS: &[&str] = &[
 
 pub struct InstanceStore {
     layout: PathLayout,
+    profile_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl InstanceStore {
     pub fn new(layout: PathLayout) -> Self {
-        Self { layout }
+        Self {
+            layout,
+            profile_locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn lock_profile(&self, id: &str) -> Arc<Mutex<()>> {
+        self.profile_locks
+            .lock()
+            .entry(id.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
     }
 
     pub fn instance_dir(&self, id: &str) -> PathBuf {
@@ -64,33 +79,52 @@ impl InstanceStore {
     }
 
     fn read_profile(&self, id: &str) -> CoreResult<Option<Value>> {
-        let file = self.profile_path(id);
-        if !file.exists() {
+        match self.parse_profile(id)? {
+            Some((parsed, false)) => Ok(Some(parsed)),
+            Some((_, true)) => {
+                let lock = self.lock_profile(id);
+                let _guard = lock.lock();
+                self.read_profile_locked(id)
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// 呼び出し側が `lock_profile(id)` を保持していること。
+    fn read_profile_locked(&self, id: &str) -> CoreResult<Option<Value>> {
+        let Some((parsed, needs_write)) = self.parse_profile(id)? else {
             return Ok(None);
+        };
+        if needs_write {
+            self.write_profile_file(id, &parsed)?;
         }
-        match fs::read_to_string(&file) {
-            Ok(raw) => match serde_json::from_str::<Value>(&raw) {
-                Ok(mut parsed) => {
-                    let migrated = migrate_profile(&mut parsed);
-                    // フォルダ名が正本。JSON 内 id がずれていると削除・一覧が壊れる
-                    let id_mismatch = parsed.get("id").and_then(|v| v.as_str()) != Some(id);
-                    if id_mismatch {
-                        if let Some(obj) = parsed.as_object_mut() {
-                            obj.insert("id".into(), json!(id));
-                        }
-                    }
-                    if migrated || id_mismatch {
-                        self.write_profile_file(id, &parsed)?;
-                    }
-                    Ok(Some(parsed))
-                }
-                Err(err) => {
-                    tracing::warn!("skip invalid profile {}: {err}", file.display());
-                    Ok(None)
-                }
-            },
-            Err(err) => Err(err.into()),
+        Ok(Some(parsed))
+    }
+
+    /// 読み込み＋移行。2 つ目は書き戻しが必要か。
+    fn parse_profile(&self, id: &str) -> CoreResult<Option<(Value, bool)>> {
+        let file = self.profile_path(id);
+        let raw = match fs::read_to_string(&file) {
+            Ok(raw) => raw,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        let mut parsed = match serde_json::from_str::<Value>(&raw) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                tracing::warn!("skip invalid profile {}: {err}", file.display());
+                return Ok(None);
+            }
+        };
+        let migrated = migrate_profile(&mut parsed);
+        // フォルダ名が正本。JSON 内 id がずれていると削除・一覧が壊れる
+        let id_mismatch = parsed.get("id").and_then(|v| v.as_str()) != Some(id);
+        if id_mismatch {
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.insert("id".into(), json!(id));
+            }
         }
+        Ok(Some((parsed, migrated || id_mismatch)))
     }
 
     pub fn create(&self, input: &Value, defaults: CreateDefaults<'_>) -> CoreResult<Value> {
@@ -192,8 +226,10 @@ impl InstanceStore {
     }
 
     pub fn update(&self, id: &str, partial: &Value) -> CoreResult<Value> {
+        let lock = self.lock_profile(id);
+        let _guard = lock.lock();
         let current = self
-            .get(id)?
+            .read_profile_locked(id)?
             .ok_or_else(|| CoreError::msg(format!("Instance not found: {id}")))?;
         let mut merged = current.clone();
         let icon = partial.get("icon").cloned();
@@ -338,8 +374,7 @@ impl InstanceStore {
 
     fn write_profile_file(&self, id: &str, profile: &Value) -> CoreResult<()> {
         let pretty = serde_json::to_string_pretty(profile)?;
-        fs::write(self.profile_path(id), pretty)?;
-        Ok(())
+        write_atomic(&self.profile_path(id), pretty.as_bytes())
     }
 
     fn write_icon_file(&self, id: &str, icon: &Value) -> CoreResult<String> {
@@ -353,7 +388,7 @@ impl InstanceStore {
             .unwrap_or("icon.png");
         let ext = icon_ext(original).ok_or_else(|| CoreError::msg("Unsupported instance icon format"))?;
         let file_name = format!("icon{ext}");
-        fs::write(self.instance_dir(id).join(&file_name), bytes)?;
+        write_atomic(&self.instance_dir(id).join(&file_name), &bytes)?;
         Ok(file_name)
     }
 
@@ -568,4 +603,51 @@ fn icon_bytes(icon: &Value) -> CoreResult<Vec<u8>> {
         out.push(n as u8);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::resolve_path_layout;
+    use std::sync::Arc;
+
+    #[test]
+    fn concurrent_update_keeps_every_key() {
+        let root = std::env::temp_dir().join(format!("fledge-instances-{}", Uuid::new_v4().simple()));
+        let store = Arc::new(InstanceStore::new(resolve_path_layout(&root, &root)));
+        let profile = store
+            .create(
+                &json!({ "name": "race", "minecraftVersion": "1.21.1", "loader": "vanilla" }),
+                CreateDefaults {
+                    memory_max_mb: None,
+                    jvm_args: &[],
+                    seed_minecraft_initial_settings: false,
+                    pending_minecraft_options: json!({}),
+                    pending_minecraft_debug_overlay: json!({}),
+                },
+            )
+            .unwrap();
+        let id = profile["id"].as_str().unwrap().to_string();
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let store = Arc::clone(&store);
+                let id = id.clone();
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        store.update(&id, &json!({ format!("k{t}_{i}"): i })).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for th in threads {
+            th.join().unwrap();
+        }
+        let saved = store.get(&id).unwrap().unwrap();
+        let missing = (0..8)
+            .flat_map(|t| (0..25).map(move |i| format!("k{t}_{i}")))
+            .filter(|k| saved.get(k).is_none())
+            .count();
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(missing, 0, "lost {missing} of 200 concurrent profile updates");
+    }
 }

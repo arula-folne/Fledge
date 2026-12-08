@@ -162,7 +162,7 @@ export function ThemeSeasonPicker({ value, onChange, ariaLabel }: Props) {
                             <span className="size-1.5 rounded-full bg-[var(--color-selection)]" />
                           ) : null}
                         </span>
-                        <span className="truncate text-[11px] font-semibold leading-none text-white">
+                        <span className="truncate text-[11px] font-medium leading-none text-white">
                           {label}
                         </span>
                       </div>
@@ -179,7 +179,11 @@ export function ThemeSeasonPicker({ value, onChange, ariaLabel }: Props) {
           })}
         </div>
       </div>
-      <ThemePreviewDialog open={preview !== null} preview={preview} onClose={() => setPreview(null)} />
+      <ThemePreviewDialog
+        open={preview !== null}
+        preview={preview}
+        onClose={() => setPreview(null)}
+      />
     </>
   )
 }

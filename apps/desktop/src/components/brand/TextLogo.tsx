@@ -14,10 +14,10 @@ export function TextLogo({ compact = false, sidebar = false, showIcon = true }: 
   const { t } = useTranslation()
   const iconSize = sidebar ? 22 : compact ? 17 : 28
   const textClass = sidebar
-    ? 'text-[16px] font-semibold'
+    ? 'text-[16px] font-medium'
     : compact
-      ? 'text-sm font-semibold'
-      : 'text-xl font-semibold'
+      ? 'text-sm font-medium'
+      : 'text-xl font-medium'
   return (
     <div className="flex items-center gap-2.5 leading-tight">
       {showIcon ? (

@@ -1,5 +1,19 @@
 [
   {
+    "id": "v0.8.0",
+    "title": "【バージョンアップ】Fledge Ver.0.8.0",
+    "body": "**Fledge Ver.0.8.0** を公開しました。\n\n## 主な変更\n\n- シーズンテーマ Winter Prism 2026（ライト／ダーク）を追加\n- カラーテーマとシーズン／カスタム壁紙の扱いを整理\n- インスタンスアイコンの色・背景プリセットを拡充\n- コンテンツライブラリ（共有ストア）と任意のサンドボックス起動\n- ホーム／設定／チュートリアルなど初回導線の改善\n\n不具合や要望は [GitHub Issues](https://github.com/arula-folne/Fledge/issues) からお知らせください。",
+    "publishedAt": "2026-12-06T13:40:00.000Z",
+    "url": "https://github.com/arula-folne/Fledge/releases/tag/v0.8.0"
+  },
+  {
+    "id": "v0.7.4",
+    "title": "【バージョンアップ】Fledge Ver.0.7.4",
+    "body": "**Fledge Ver.0.7.4** を公開しました。\n\n## 主な変更\n\n- ホームの空状態からインスタンスを作成しやすく改善\n- 設定の「データとメンテナンス」整理と命名の統一（コンテンツ／Minecraft 初期設定）\n- チュートリアルを作成・ログイン・起動・コンテンツ寄りに再配置\n- エラーや初回ダウンロードに次の一手を追加\n\n不具合や要望は [GitHub Issues](https://github.com/arula-folne/Fledge/issues) からお知らせください。",
+    "publishedAt": "2026-11-21T13:20:00.000Z",
+    "url": "https://github.com/arula-folne/Fledge/releases/tag/v0.7.4"
+  },
+  {
     "id": "v0.7.3",
     "title": "【バージョンアップ】Fledge Ver.0.7.3",
     "body": "**Fledge Ver.0.7.3** を公開しました。\n\n## 主な変更\n\n- アプリ内アップデートの初回失敗を抑えやすく改善（リトライ・キャッシュ見直し）\n- 適用直前の再確認と起動直後のサイレント再チェック\n- updater 実装の整理\n\n不具合や要望は [GitHub Issues](https://github.com/arula-folne/Fledge/issues) からお知らせください。",

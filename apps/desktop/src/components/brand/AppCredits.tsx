@@ -40,7 +40,7 @@ export function AppCredits({ compact = false, size = 'default', className = '' }
 
   return (
     <div className={className}>
-      <p className="text-lg font-semibold tracking-wide text-[var(--color-text)]">
+      <p className="text-lg font-medium tracking-wide text-[var(--color-text)]">
         {BRAND.versionFull}
       </p>
       <div className="mt-4 flex items-center gap-2">
@@ -53,7 +53,9 @@ export function AppCredits({ compact = false, size = 'default', className = '' }
         />
       </div>
       <div className="mt-4 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)]/40 px-3 py-3">
-        <p className="text-sm font-medium text-[var(--color-text)]">{t('settings.creditsAiTitle')}</p>
+        <p className="text-sm font-medium text-[var(--color-text)]">
+          {t('settings.creditsAiTitle')}
+        </p>
         <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-[var(--color-text-muted)]">
           {t('settings.creditsAiBody')}
         </p>

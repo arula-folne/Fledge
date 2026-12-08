@@ -17,6 +17,8 @@ pub struct PathLayout {
     pub temp: String,
     pub instances: String,
     pub skins: String,
+    /// Shared content blobs (mods / resource packs / shaders), keyed by SHA-1.
+    pub content_library: String,
 }
 
 pub fn resolve_path_layout(root: &Path, settings_root: &Path) -> PathLayout {
@@ -66,6 +68,10 @@ pub fn resolve_path_layout(root: &Path, settings_root: &Path) -> PathLayout {
             .join("instances")
             .to_string_lossy()
             .into_owned(),
+        content_library: PathBuf::from(&root_s)
+            .join("content-library")
+            .to_string_lossy()
+            .into_owned(),
     }
 }
 
@@ -81,6 +87,7 @@ pub fn ensure_path_layout(layout: &PathLayout) -> std::io::Result<()> {
         &layout.temp,
         &layout.skins,
         &layout.instances,
+        &layout.content_library,
     ];
     for dir in dirs {
         std::fs::create_dir_all(dir)?;

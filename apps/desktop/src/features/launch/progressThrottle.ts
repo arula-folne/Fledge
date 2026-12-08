@@ -14,7 +14,7 @@ function isTerminal(e: ProgressEvent): boolean {
 }
 
 /** 1 フレームあたりに配送する進捗の上限（残りは次フレーム） */
-const MAX_EVENTS_PER_FRAME = 4
+const MAX_EVENTS_PER_FRAME = 3
 
 /**
  * 同一ジョブの進捗を interval でまとめ、可能なら rAF で描画タイミングに合わせて配送する。
@@ -22,7 +22,7 @@ const MAX_EVENTS_PER_FRAME = 4
  */
 export function createProgressThrottler(
   deliver: (e: ProgressEvent) => void,
-  intervalMs = 200,
+  intervalMs = 320,
 ): (e: ProgressEvent) => void {
   const pending = new Map<string, ProgressEvent>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -57,7 +57,11 @@ export function createProgressThrottler(
       raf = undefined
     }
     if (pending.size === 0) return
-    if (typeof requestAnimationFrame === 'function' && typeof document !== 'undefined' && !document.hidden) {
+    if (
+      typeof requestAnimationFrame === 'function' &&
+      typeof document !== 'undefined' &&
+      !document.hidden
+    ) {
       raf = requestAnimationFrame(flushSlice)
       return
     }

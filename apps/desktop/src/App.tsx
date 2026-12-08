@@ -13,7 +13,12 @@ import { WindowChrome } from './components/layout/WindowChrome'
 import { fledgeApi } from './api/fledgeApi'
 import { applyAuthStatusEvent } from './features/auth/sessionCache'
 import { createProgressThrottler } from './features/launch/progressThrottle'
-import { useLaunchStore, useTransferStore, useUiStore, useInstanceCreateStore } from './stores/appStores'
+import {
+  useLaunchStore,
+  useTransferStore,
+  useUiStore,
+  useInstanceCreateStore,
+} from './stores/appStores'
 import type { Settings } from '@fledge/shared'
 
 // メインナビは即時切替のため eager import（初回クリックのチャンク待ちを避ける）
@@ -39,9 +44,10 @@ function EventBridge() {
     let contentInvalidateTimer: number | undefined
     const scheduleContentInvalidate = () => {
       window.clearTimeout(contentInvalidateTimer)
+      // 完了イベントが連続しても UI を揺らさないよう長めにまとめる
       contentInvalidateTimer = window.setTimeout(() => {
         void queryClient.invalidateQueries({ queryKey: ['content-installed'] })
-      }, 450)
+      }, 900)
     }
 
     const deliverProgress = createProgressThrottler((e) => {
@@ -67,7 +73,7 @@ function EventBridge() {
       if (e.kind === 'java' && (e.status === 'completed' || e.status === 'failed')) {
         void queryClient.invalidateQueries({ queryKey: ['java-runtimes'] })
       }
-    }, 280)
+    }, 320)
 
     const offs = [
       fledgeApi.on.progress((e) => {
@@ -88,9 +94,7 @@ function EventBridge() {
           // prepare 完了の idle / 起動開始の running / 失敗の error のみ履歴化
           // （ゲーム終了後の idle では二重登録しない）
           const shouldFinalize =
-            e.state === 'error' ||
-            e.state === 'running' ||
-            (e.state === 'idle' && wasPreparing)
+            e.state === 'error' || e.state === 'running' || (e.state === 'idle' && wasPreparing)
           if (shouldFinalize) {
             useTransferStore.getState().finalizeSession({
               sessionId: e.sessionId,
@@ -101,7 +105,8 @@ function EventBridge() {
                   ? (e.errorMessageKey ?? progress?.messageKey ?? phaseKey)
                   : 'library.prepareDone',
               meta: {
-                ...((progress?.meta as Record<string, string | number | boolean> | undefined) ?? {}),
+                ...((progress?.meta as Record<string, string | number | boolean> | undefined) ??
+                  {}),
                 ...(e.profileId ? { instanceId: e.profileId } : {}),
               },
               percent: progress?.percent,

@@ -599,6 +599,7 @@ async fn dispatch(
             state.content.read_log_file(id, file).map_err(map_err)
         }
         "content:list-category-tags" => state.content.list_category_tags().await.map_err(map_err),
+        "content:list-loader-tags" => state.content.list_loader_tags().await.map_err(map_err),
         "content:create-instance" => {
             let profile = state
                 .content
@@ -882,6 +883,38 @@ async fn dispatch(
             schedule_skin_apply(state, selected, model);
             Ok(next)
         }
+        "skins:toggle-favorite" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| first_string(&args))
+                .ok_or_else(|| "id required".to_string())?;
+            let name = args.get("name").and_then(|v| v.as_str());
+            let before = state.settings.get().map_err(map_err)?;
+            let selected_before = before
+                .get("selectedSkinId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let list = state
+                .skins
+                .toggle_favorite(&id, name)
+                .map_err(map_err)?;
+            if let Some(selected) = selected_before {
+                let still_there = list.as_array().is_some_and(|arr| {
+                    arr.iter()
+                        .any(|s| s.get("id").and_then(|v| v.as_str()) == Some(selected.as_str()))
+                });
+                if !still_there {
+                    state
+                        .settings
+                        .set(json!({ "selectedSkinId": "steve", "skinModel": "wide" }))
+                        .map_err(map_err)?;
+                    schedule_skin_apply(state, "steve", "wide");
+                }
+            }
+            Ok(list)
+        }
         "capes:list" => {
             let (account, _) = state.auth.get_session().map_err(map_err)?;
             let Some(account) = account else {
@@ -1014,17 +1047,52 @@ async fn dispatch(
         // app
         "app:startup-info" => Ok(state.startup_info()),
         "app:relaunch" => {
-            app.restart();
+            // --updated を引き継ぐと更新完了ポップアップが残ることがある
+            let has_updated =
+                std::env::args().any(|a| a == "--updated" || a == "--update-failed");
+            if has_updated {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(exe) = std::env::current_exe() {
+                        if std::process::Command::new(&exe).spawn().is_ok() {
+                            handle.exit(0);
+                            return;
+                        }
+                    }
+                    handle.restart();
+                });
+            } else {
+                app.restart();
+            }
+            Ok(Value::Null)
         }
         "app:factory-reset" => {
             state.factory_reset().map_err(map_err)?;
+            // Electron と同様: 完了後に同じ exe を引数なしで起動し直す
+            // （--updated を引き継ぐと更新完了ポップアップが残る）
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                if let Ok(exe) = std::env::current_exe() {
+                    let spawn = std::process::Command::new(&exe).spawn();
+                    if let Err(err) = spawn {
+                        tracing::error!("factory reset relaunch failed: {err}");
+                        // フォールバック: 引数付きでも再起動する
+                        handle.restart();
+                    } else {
+                        handle.exit(0);
+                    }
+                } else {
+                    handle.restart();
+                }
+            });
             Ok(Value::Null)
         }
         "app:uninstall" => {
             if state.is_dev {
                 return Err("settings.uninstallDevOnly".into());
             }
-            state.launch.kill(None);
+            state.launch.stop_all();
             state.session_proxy.stop();
             tokio::time::sleep(std::time::Duration::from_millis(600)).await;
 
@@ -1042,7 +1110,10 @@ async fn dispatch(
             }
             Ok(Value::Null)
         }
-        "cache:clear" => Ok(Value::Null),
+        "cache:clear" => {
+            state.clear_download_cache().map_err(map_err)?;
+            Ok(Value::Null)
+        }
 
         // window
         "window:minimize" => {

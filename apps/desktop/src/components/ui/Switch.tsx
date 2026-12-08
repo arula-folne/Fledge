@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { viewportToLocalPx } from '../layout/fledgeUiScaleRoot'
 
 type Props = {
   checked: boolean
@@ -75,7 +76,7 @@ export function Switch({ checked, onChange, disabled, 'aria-label': ariaLabel }:
 
   const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!draggingRef.current) return
-    const delta = e.clientX - startXRef.current
+    const delta = viewportToLocalPx(e.clientX - startXRef.current)
     if (Math.abs(delta) > 2) movedRef.current = true
     const origin = startCheckedRef.current ? TRAVEL : 0
     const next = Math.min(TRAVEL, Math.max(0, origin + delta))
@@ -84,7 +85,7 @@ export function Switch({ checked, onChange, disabled, 'aria-label': ariaLabel }:
 
   const finishPointer = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!draggingRef.current) return
-    const delta = e.clientX - startXRef.current
+    const delta = viewportToLocalPx(e.clientX - startXRef.current)
     const origin = startCheckedRef.current ? TRAVEL : 0
     const x = Math.min(TRAVEL, Math.max(0, origin + delta))
     const didMove = movedRef.current
@@ -146,9 +147,7 @@ export function Switch({ checked, onChange, disabled, 'aria-label': ariaLabel }:
             // 静止時は left のみ（サブピクセルずれしにくい）。ドラッグ中だけ translateX
             left: PAD + (dragging ? 0 : thumbX),
             transform: dragging ? `translateX(${thumbX}px)` : 'none',
-            transition: dragging
-              ? 'none'
-              : 'left 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transition: dragging ? 'none' : 'left 320ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         />
       </button>

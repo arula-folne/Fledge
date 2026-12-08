@@ -1,6 +1,32 @@
 //! Version compare / generation lock — mirrors packages/shared.
 
-pub const APP_VERSION: &str = "0.7.3";
+pub const APP_VERSION: &str = "0.8.0";
+
+// 更新判定はこの値で行う。Cargo.toml だけ上がった（`pnpm version:sync` 漏れ）ビルドは
+// 新版を入れても旧版と名乗り続け、更新が終わらなくなるのでビルド自体を止める。
+const _: () = assert!(
+    same_version(APP_VERSION, env!("CARGO_PKG_VERSION")),
+    "APP_VERSION does not match Cargo.toml version; run `pnpm version:sync`"
+);
+
+/// `0.3.0ut` (APP_VERSION) == `0.3.0-ut` (semver) — the sync script inserts the dash.
+const fn same_version(app: &str, pkg: &str) -> bool {
+    let a = app.as_bytes();
+    let p = pkg.as_bytes();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < p.len() {
+        if p[j] == b'-' {
+            j += 1;
+            continue;
+        }
+        if a[i] != p[j] {
+            return false;
+        }
+        i += 1;
+        j += 1;
+    }
+    i == a.len() && j == p.len()
+}
 
 const GEN2_MIN_MINOR: u32 = 3;
 const GEN3_MIN_MINOR: u32 = 5;
@@ -92,11 +118,40 @@ pub fn normalize_release_version(tag: &str) -> String {
     }
 }
 
+/// `0.x` の minor。世代ロックは 0.x 系だけの話なので、1.0 以降は常に最新世代扱い。
 fn generation_minor(version: &str) -> u32 {
     let normalized = normalize_release_version(version);
-    let rest = normalized.strip_prefix("0.").unwrap_or("");
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let mut parts = normalized.split('.');
+    let major: String = parts
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if major.parse::<u32>().unwrap_or(0) > 0 {
+        return u32::MAX;
+    }
+    let digits: String = parts
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
     digits.parse().unwrap_or(0)
+}
+
+/// `X.Y.Z` prefix of the Windows FileVersion (`X.Y.Z.0`) the installer should leave behind.
+pub fn windows_file_version_prefix(version: &str) -> Option<String> {
+    let normalized = normalize_release_version(version);
+    let mut out = Vec::with_capacity(3);
+    for part in normalized.split(['.', '-']).take(3) {
+        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        out.push(digits.parse::<u32>().ok()?.to_string());
+    }
+    (out.len() == 3).then(|| out.join("."))
 }
 
 pub fn is_generation1_app(version: &str) -> bool {
@@ -132,5 +187,30 @@ mod tests {
         assert!(is_generation2_app("0.4.6"));
         assert!(!is_generation2_app("0.5.0"));
         assert!(!is_eligible_generation2_update("0.5.0"));
+    }
+
+    #[test]
+    fn major_releases_are_latest_generation() {
+        assert!(!is_generation1_app("1.0.0"));
+        assert!(!is_generation2_app("1.3.0"));
+        assert!(!is_eligible_generation1_update("1.0.0"));
+        assert!(!is_eligible_generation2_update("2.4.0"));
+        assert!(is_generation1_app("0.2.4f"));
+    }
+
+    #[test]
+    fn file_version_prefix() {
+        assert_eq!(windows_file_version_prefix("0.7.4").as_deref(), Some("0.7.4"));
+        assert_eq!(windows_file_version_prefix("v1.0.12").as_deref(), Some("1.0.12"));
+        assert_eq!(windows_file_version_prefix("0.3.0ut").as_deref(), Some("0.3.0"));
+        assert_eq!(windows_file_version_prefix("0.7"), None);
+    }
+
+    #[test]
+    fn same_version_ignores_semver_dash() {
+        assert!(same_version("0.7.4", "0.7.4"));
+        assert!(same_version("0.3.0ut", "0.3.0-ut"));
+        assert!(!same_version("0.7.4", "0.7.3"));
+        assert!(!same_version("0.7.4", "0.7.40"));
     }
 }

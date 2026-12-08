@@ -12,10 +12,13 @@ export const GEN2_MIN_MINOR = 3 as const
 /** 第3世代の開始ライン（0.5.x 系・技術スタック刷新） */
 export const GEN3_MIN_MINOR = 5 as const
 
+/** 世代ロックは 0.x 系だけの話なので、1.0 以降は常に最新世代扱い */
 function generationMinor(version: string): number {
   const normalized = normalizeReleaseVersion(version)
-  const match = /^0\.(\d+)/.exec(normalized)
-  return match?.[1] ? Number.parseInt(match[1], 10) : 0
+  const match = /^(\d+)\.(\d+)/.exec(normalized)
+  if (!match) return 0
+  if (Number.parseInt(match[1] ?? '0', 10) > 0) return Number.POSITIVE_INFINITY
+  return Number.parseInt(match[2] ?? '0', 10)
 }
 
 /** 実行中バイナリが第1世代（0.2.x）か */

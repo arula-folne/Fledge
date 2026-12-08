@@ -2,13 +2,24 @@ mod commands;
 mod login_window;
 mod window_chrome;
 
-use fledge_core::AppState;
+use fledge_core::{peek_hardware_acceleration, AppState};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Modrinth sandbox helper: elevated AppContainer ACL setup relaunches this exe.
+    // Must run before normal app init; when handled, exit immediately.
+    match modrinth_sandbox::helper::run_default() {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(err) => {
+            eprintln!("sandbox helper failed: {err:#}");
+            std::process::exit(1);
+        }
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -16,16 +27,42 @@ pub fn run() {
         )
         .init();
 
-    let mut builder = tauri::Builder::default();
+    // WebView 生成前に HA を決める（Electron の app.disableHardwareAcceleration 相当）
+    let early_dev_root = if cfg!(debug_assertions) {
+        let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        root.pop();
+        Some(root.join(".fledge-root"))
+    } else {
+        None
+    };
+    let settings_root = fledge_core::default_settings_root(early_dev_root.as_deref());
+    if !peek_hardware_acceleration(&settings_root) {
+        #[cfg(windows)]
+        {
+            const KEY: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+            const EXTRA: &str = "--disable-gpu --disable-gpu-compositing";
+            match std::env::var(KEY) {
+                Ok(existing) if !existing.is_empty() => {
+                    std::env::set_var(KEY, format!("{existing} {EXTRA}"));
+                }
+                _ => std::env::set_var(KEY, EXTRA),
+            }
+        }
+    }
 
     // 製品版のみ二重起動防止。開発ビルドは製品版の mutex / 識別子と被らないよう外す
     // （`pnpm dev` は tauri.dev.conf.json で identifier も分離する）。
+    #[allow(unused_mut)] // debug では single_instance を付けないため
+    let mut builder = tauri::Builder::default();
+
     #[cfg(all(desktop, not(debug_assertions)))]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // 更新後の再起動（--updated）が古いプロセスに吸われると新版が起動しない。
             // その場合は既存側を終了し、待機スクリプトのリトライ起動に道を開ける。
-            let is_update_relaunch = args.iter().any(|a| a == "--updated");
+            let is_update_relaunch = args
+                .iter()
+                .any(|a| a == "--updated" || a == "--update-failed");
             if is_update_relaunch {
                 app.exit(0);
                 return;

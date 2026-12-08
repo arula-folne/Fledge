@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import type { NewsItem } from '@fledge/shared'
+import type { NewsItem, Settings } from '@fledge/shared'
 import { IconChevronRight } from '@tabler/icons-react'
 import { fledgeApi } from '../../api/fledgeApi'
 import { Dialog } from '../../components/ui/Dialog'
@@ -16,7 +16,7 @@ const HOME_NEWS_MAX = 10
 /** お知らせポップアップ: アプリ窓に対して幅・高さとも 80% */
 const NEWS_DIALOG_PANEL_CLASS = [
   '!flex shrink-0 flex-col overflow-hidden',
-  '!h-[80vh] !max-h-[80vh] !w-[80vw] !max-w-[80vw]',
+  '!h-[calc(80*var(--ui-vh))] !max-h-[calc(80*var(--ui-vh))] !w-[calc(80*var(--ui-vw))] !max-w-[calc(80*var(--ui-vw))]',
 ].join(' ')
 
 function formatNewsDate(iso: string): string {
@@ -76,7 +76,9 @@ function NewsArchiveListItem({
       onClick={() => onSelect(item)}
     >
       <div className="flex flex-col gap-1">
-        {category ? <NewsCategoryBadge category={category} className="self-start scale-90 origin-left" /> : null}
+        {category ? (
+          <NewsCategoryBadge category={category} className="self-start scale-90 origin-left" />
+        ) : null}
         <span className="line-clamp-2 text-xs font-medium leading-snug text-[var(--color-text)]">
           {label}
         </span>
@@ -174,13 +176,7 @@ function NewsArchiveDialog({
   )
 }
 
-function NewsDetailDialog({
-  item,
-  onClose,
-}: {
-  item: NewsItem | null
-  onClose: () => void
-}) {
+function NewsDetailDialog({ item, onClose }: { item: NewsItem | null; onClose: () => void }) {
   const { t } = useTranslation()
   const meta = useMemo(() => (item ? parseNewsTitle(item.title) : null), [item])
 
@@ -253,6 +249,20 @@ export function NewsList({
 
   const hideMutation = useMutation({
     mutationFn: () => fledgeApi.settings.set({ homeNewsVisible: false }),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: ['settings'] })
+      const previous = queryClient.getQueryData<Settings>(['settings'])
+      if (previous) {
+        queryClient.setQueryData<Settings>(['settings'], {
+          ...previous,
+          homeNewsVisible: false,
+        })
+      }
+      return { previous }
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData(['settings'], ctx.previous)
+    },
     onSuccess: async (next) => {
       queryClient.setQueryData(['settings'], next)
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
@@ -266,11 +276,7 @@ export function NewsList({
   return (
     <section
       data-fledge-tutorial="tutorial-home-news"
-      className={
-        compact
-          ? 'news-home-panel flex h-full min-h-0 min-w-0 flex-col'
-          : 'min-w-0'
-      }
+      className={compact ? 'news-home-panel flex h-full min-h-0 min-w-0 flex-col' : 'min-w-0'}
     >
       <div className="mb-2 flex shrink-0 items-center gap-1">
         <h2 className="news-section-title min-w-0 flex-1 text-[length:var(--news-section-title)] font-medium text-[var(--color-accent)]">

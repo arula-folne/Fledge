@@ -1,6 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from '../../components/layout/fledgeUiScaleRoot'
+import {
+  getFledgeUiScaleRoot,
+  getLocalViewport,
+  viewportToLocalPx,
+} from '../../components/layout/fledgeUiScaleRoot'
 import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -75,9 +88,8 @@ export function ScreenshotGallery({
         .filter((e) => isScreenshotFileName(e.fileName))
         .map((e) => ({
           url: instanceScreenshotUrl(e.instanceId, e.fileName, e.filePath),
-          title: showInstanceLabel && e.instanceName
-            ? `${e.instanceName} — ${e.fileName}`
-            : e.fileName,
+          title:
+            showInstanceLabel && e.instanceName ? `${e.instanceName} — ${e.fileName}` : e.fileName,
           instanceId: e.instanceId,
           instanceName: e.instanceName,
           fileName: e.fileName,
@@ -110,9 +122,10 @@ export function ScreenshotGallery({
     const pad = 8
     const width = el?.offsetWidth ?? 180
     const height = el?.offsetHeight ?? 100
+    const viewport = getLocalViewport()
     setMenuPos({
-      x: Math.max(pad, Math.min(menu.x, window.innerWidth - width - pad)),
-      y: Math.max(pad, Math.min(menu.y, window.innerHeight - height - pad)),
+      x: Math.max(pad, Math.min(viewportToLocalPx(menu.x), viewport.width - width - pad)),
+      y: Math.max(pad, Math.min(viewportToLocalPx(menu.y), viewport.height - height - pad)),
     })
   }, [menu])
 
@@ -157,8 +170,7 @@ export function ScreenshotGallery({
       setGalleryIndex((current) => {
         if (current == null) return null
         const nextItems = items.filter(
-          (item) =>
-            !(item.instanceId === payload.instanceId && item.fileName === payload.fileName),
+          (item) => !(item.instanceId === payload.instanceId && item.fileName === payload.fileName),
         )
         if (nextItems.length === 0) return null
         return Math.min(current, nextItems.length - 1)
@@ -259,9 +271,17 @@ export function ScreenshotGallery({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-        {toolbarStart ? <div className="mr-auto flex min-w-0 flex-wrap items-center gap-2">{toolbarStart}</div> : null}
+        {toolbarStart ? (
+          <div className="mr-auto flex min-w-0 flex-wrap items-center gap-2">{toolbarStart}</div>
+        ) : null}
         {copyMessage ? (
-          <p className={toolbarStart ? 'text-xs text-[var(--color-text-muted)]' : 'mr-auto text-xs text-[var(--color-text-muted)]'}>
+          <p
+            className={
+              toolbarStart
+                ? 'text-xs text-[var(--color-text-muted)]'
+                : 'mr-auto text-xs text-[var(--color-text-muted)]'
+            }
+          >
             {copyMessage}
           </p>
         ) : null}
@@ -285,39 +305,43 @@ export function ScreenshotGallery({
             <div className="flex flex-col gap-5">
               {groupedSections.map((section) => (
                 <section key={section.id} className="min-w-0">
-                  <h2 className="mb-2 text-sm font-medium text-[var(--color-text)]">{section.title}</h2>
+                  <h2 className="mb-2 text-sm font-medium text-[var(--color-text)]">
+                    {section.title}
+                  </h2>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                    {items.slice(section.startIndex, section.startIndex + section.count).map((item, localIndex) => {
-                      const index = section.startIndex + localIndex
-                      return (
-                        <button
-                          key={`${item.instanceId}:${item.fileName}`}
-                          type="button"
-                          className="overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-left transition-colors hover:border-[var(--color-accent)]/40"
-                          aria-label={t('content.gallery.openImage', { n: index + 1 })}
-                          onClick={() => setGalleryIndex(index)}
-                          onContextMenu={(e) =>
-                            openContextMenu(
-                              e,
-                              {
-                                instanceId: item.instanceId,
-                                fileName: item.fileName,
-                              },
-                              index,
-                            )
-                          }
-                        >
-                          <ScreenshotImage
-                            instanceId={item.instanceId}
-                            fileName={item.fileName}
-                            filePath={item.filePath}
-                            loading="lazy"
-                            decoding="async"
-                            className="block aspect-video h-auto w-full object-cover"
-                          />
-                        </button>
-                      )
-                    })}
+                    {items
+                      .slice(section.startIndex, section.startIndex + section.count)
+                      .map((item, localIndex) => {
+                        const index = section.startIndex + localIndex
+                        return (
+                          <button
+                            key={`${item.instanceId}:${item.fileName}`}
+                            type="button"
+                            className="overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] text-left transition-colors hover:border-[var(--color-accent)]/40"
+                            aria-label={t('content.gallery.openImage', { n: index + 1 })}
+                            onClick={() => setGalleryIndex(index)}
+                            onContextMenu={(e) =>
+                              openContextMenu(
+                                e,
+                                {
+                                  instanceId: item.instanceId,
+                                  fileName: item.fileName,
+                                },
+                                index,
+                              )
+                            }
+                          >
+                            <ScreenshotImage
+                              instanceId={item.instanceId}
+                              fileName={item.fileName}
+                              filePath={item.filePath}
+                              loading="lazy"
+                              decoding="async"
+                              className="block aspect-video h-auto w-full object-cover"
+                            />
+                          </button>
+                        )
+                      })}
                   </div>
                 </section>
               ))}

@@ -13,6 +13,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const MAX_UPLOADED_SKINS: usize = 10;
+/** 端末保存のお気に入り上限（packages/shared の SKIN_FAVORITES_MAX と揃える） */
+const SKIN_FAVORITES_MAX: usize = 5;
 const SKIN_THUMB_VERSION: u32 = 4;
 const SKIN_UPLOAD_URL: &str = "https://api.minecraftservices.com/minecraft/profile/skins";
 const PROFILE_URL: &str = "https://api.minecraftservices.com/minecraft/profile";
@@ -55,6 +57,14 @@ impl SkinStore {
         PathBuf::from(&self.layout.skins).join("uploaded.json")
     }
 
+    fn favorites_dir(&self) -> PathBuf {
+        PathBuf::from(&self.layout.skins).join("favorites")
+    }
+
+    fn favorites_meta_path(&self) -> PathBuf {
+        self.favorites_dir().join("favorites.json")
+    }
+
     fn thumbs_dir(&self) -> PathBuf {
         PathBuf::from(&self.layout.skins).join("thumbs")
     }
@@ -64,6 +74,9 @@ impl SkinStore {
         let mut out = default_skins();
         for u in uploaded {
             out.push(to_upload_entry(&u));
+        }
+        for fav in self.read_favorites()? {
+            out.push(to_favorite_entry(&fav));
         }
         Ok(Value::Array(out))
     }
@@ -138,7 +151,66 @@ impl SkinStore {
     ) -> CoreResult<Value> {
         let _guard = self.meta_lock.lock();
         let mut list = self.read_uploaded()?;
-        let target = list
+        if let Some(target) = list
+            .iter_mut()
+            .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(id))
+        {
+            if let Some(name) = name {
+                let fallback = target
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Skin")
+                    .to_string();
+                target
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("name".into(), json!(sanitize_skin_name(name, &fallback)));
+            }
+            if let Some(model) = model {
+                target
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("model".into(), json!(model));
+            }
+            let mut replaced_png = false;
+            if let Some(bytes) = bytes {
+                let original = original_name.unwrap_or("skin.png");
+                let ext = Path::new(original)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| format!(".{}", e.to_ascii_lowercase()))
+                    .unwrap_or_else(|| ".png".into());
+                let next_file_name = format!("{id}{ext}");
+                let prev_file = target
+                    .get("fileName")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                if prev_file.as_deref() != Some(next_file_name.as_str()) {
+                    if let Some(prev) = prev_file {
+                        let _ = fs::remove_file(PathBuf::from(&self.layout.skins).join(prev));
+                    }
+                    target
+                        .as_object_mut()
+                        .unwrap()
+                        .insert("fileName".into(), json!(next_file_name.clone()));
+                }
+                fs::write(
+                    PathBuf::from(&self.layout.skins).join(&next_file_name),
+                    bytes,
+                )?;
+                replaced_png = true;
+            }
+            if replaced_png || model.is_some() {
+                self.remove_thumbs(id)?;
+            }
+            let out = to_upload_entry(target);
+            fs::write(self.meta_path(), serde_json::to_string_pretty(&list)?)?;
+            return Ok(out);
+        }
+
+        // お気に入りの名称・モデル編集（画像差し替えは favorites 配下へ）
+        let mut favorites = self.read_favorites()?;
+        let target = favorites
             .iter_mut()
             .find(|s| s.get("id").and_then(|v| v.as_str()) == Some(id))
             .ok_or_else(|| CoreError::msg(format!("Skin not found: {id}")))?;
@@ -161,37 +233,29 @@ impl SkinStore {
         }
         let mut replaced_png = false;
         if let Some(bytes) = bytes {
-            let original = original_name.unwrap_or("skin.png");
-            let ext = Path::new(original)
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| format!(".{}", e.to_ascii_lowercase()))
-                .unwrap_or_else(|| ".png".into());
-            let next_file_name = format!("{id}{ext}");
+            let next_file_name = format!("{id}.png");
             let prev_file = target
                 .get("fileName")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
             if prev_file.as_deref() != Some(next_file_name.as_str()) {
                 if let Some(prev) = prev_file {
-                    let _ = fs::remove_file(PathBuf::from(&self.layout.skins).join(prev));
+                    let _ = fs::remove_file(self.favorites_dir().join(prev));
                 }
                 target
                     .as_object_mut()
                     .unwrap()
                     .insert("fileName".into(), json!(next_file_name.clone()));
             }
-            fs::write(
-                PathBuf::from(&self.layout.skins).join(&next_file_name),
-                bytes,
-            )?;
+            fs::create_dir_all(self.favorites_dir())?;
+            fs::write(self.favorites_dir().join(&next_file_name), bytes)?;
             replaced_png = true;
         }
         if replaced_png || model.is_some() {
             self.remove_thumbs(id)?;
         }
-        let out = to_upload_entry(target);
-        fs::write(self.meta_path(), serde_json::to_string_pretty(&list)?)?;
+        let out = to_favorite_entry(target);
+        self.write_favorites(&favorites)?;
         Ok(out)
     }
 
@@ -242,6 +306,14 @@ impl SkinStore {
                 }
             }
         }
+        if source == "favorite" {
+            if let Some(file) = skin.get("fileName").and_then(|v| v.as_str()) {
+                let path = self.favorites_dir().join(file);
+                if path.exists() {
+                    return Ok(Some(path.to_string_lossy().into_owned()));
+                }
+            }
+        }
         if source == "default" {
             if let Some(dir) = &self.default_skins_dir {
                 let path = dir.join(format!("{id}.png"));
@@ -251,6 +323,131 @@ impl SkinStore {
             }
         }
         Ok(None)
+    }
+
+    /// お気に入りをトグル。追加時は PNG を端末の favorites に複製する（最大 SKIN_FAVORITES_MAX）。
+    /// `name` は追加時のみ使う（空なら元スキン名）。
+    pub fn toggle_favorite(&self, origin_id: &str, name: Option<&str>) -> CoreResult<Value> {
+        let _guard = self.meta_lock.lock();
+        let origin_id = origin_id.trim();
+        if origin_id.is_empty() {
+            return Err(CoreError::msg("skin id required"));
+        }
+
+        let mut favorites = self.read_favorites()?;
+        let effective_origin = favorites
+            .iter()
+            .find(|f| f.get("id").and_then(|v| v.as_str()) == Some(origin_id))
+            .and_then(|f| f.get("originId").and_then(|v| v.as_str()))
+            .unwrap_or(origin_id)
+            .to_string();
+
+        if let Some(pos) = favorites.iter().position(|f| {
+            f.get("originId").and_then(|v| v.as_str()) == Some(effective_origin.as_str())
+                || f.get("id").and_then(|v| v.as_str()) == Some(origin_id)
+        }) {
+            let removed = favorites.remove(pos);
+            self.write_favorites(&favorites)?;
+            if let Some(file) = removed.get("fileName").and_then(|v| v.as_str()) {
+                let _ = fs::remove_file(self.favorites_dir().join(file));
+            }
+            if let Some(id) = removed.get("id").and_then(|v| v.as_str()) {
+                let _ = self.remove_thumbs(id);
+            }
+            return self.list();
+        }
+
+        if favorites.len() >= SKIN_FAVORITES_MAX {
+            return Err(CoreError::msg(format!(
+                "お気に入りスキンは最大{SKIN_FAVORITES_MAX}件です。追加するにはどれかを外してください"
+            )));
+        }
+
+        // list() は favorites も含むので、元スキンは default / upload から探す
+        let source_skin = {
+            let mut found = None;
+            for s in default_skins() {
+                if s.get("id").and_then(|v| v.as_str()) == Some(effective_origin.as_str()) {
+                    found = Some(s);
+                    break;
+                }
+            }
+            if found.is_none() {
+                for u in self.read_uploaded()? {
+                    if u.get("id").and_then(|v| v.as_str()) == Some(effective_origin.as_str()) {
+                        found = Some(to_upload_entry(&u));
+                        break;
+                    }
+                }
+            }
+            found.ok_or_else(|| CoreError::msg(format!("Skin not found: {effective_origin}")))?
+        };
+
+        let png = self
+            .read_png_bytes_unlocked(&effective_origin, &source_skin)?
+            .ok_or_else(|| CoreError::msg("スキン画像が見つかりません"))?;
+        let model = source_skin
+            .get("model")
+            .and_then(|v| v.as_str())
+            .unwrap_or("wide");
+        let fallback_name = source_skin
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Skin");
+        let saved_name = sanitize_skin_name(name.unwrap_or(""), fallback_name);
+
+        fs::create_dir_all(self.favorites_dir())?;
+        let id = Uuid::new_v4().to_string();
+        let file_name = format!("{id}.png");
+        fs::write(self.favorites_dir().join(&file_name), png)?;
+
+        // 元のサムネがあればコピー（無ければ UI が再生成）
+        if let Ok(Some(thumb_path)) = self.resolve_thumb_path(&effective_origin, model) {
+            let ext = Path::new(&thumb_path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("png");
+            if let Ok(bytes) = fs::read(&thumb_path) {
+                let _ = self.write_thumb(&id, model, &bytes, ext);
+            }
+        }
+
+        favorites.push(json!({
+          "id": id,
+          "originId": effective_origin,
+          "name": saved_name,
+          "model": model,
+          "fileName": file_name
+        }));
+        self.write_favorites(&favorites)?;
+        self.list()
+    }
+
+    /// meta_lock 保持中用。list() を呼ばず既知の entry から PNG を読む。
+    fn read_png_bytes_unlocked(&self, id: &str, skin: &Value) -> CoreResult<Option<Vec<u8>>> {
+        let source = skin.get("source").and_then(|v| v.as_str()).unwrap_or("");
+        let path = if source == "upload" {
+            skin.get("fileName")
+                .and_then(|v| v.as_str())
+                .map(|f| PathBuf::from(&self.layout.skins).join(f))
+        } else if source == "default" {
+            self.default_skins_dir
+                .as_ref()
+                .map(|dir| dir.join(format!("{id}.png")))
+        } else if source == "favorite" {
+            skin.get("fileName")
+                .and_then(|v| v.as_str())
+                .map(|f| self.favorites_dir().join(f))
+        } else {
+            None
+        };
+        let Some(path) = path else {
+            return Ok(None);
+        };
+        if !path.is_file() {
+            return Ok(None);
+        }
+        Ok(Some(fs::read(path)?))
     }
 
     pub fn hash_uploaded_png(&self, id: &str) -> CoreResult<Option<String>> {
@@ -327,6 +524,23 @@ impl SkinStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(err) => Err(err.into()),
         }
+    }
+
+    fn read_favorites(&self) -> CoreResult<Vec<Value>> {
+        match fs::read_to_string(self.favorites_meta_path()) {
+            Ok(raw) => Ok(serde_json::from_str(&raw).unwrap_or_default()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn write_favorites(&self, list: &[Value]) -> CoreResult<()> {
+        fs::create_dir_all(self.favorites_dir())?;
+        fs::write(
+            self.favorites_meta_path(),
+            serde_json::to_string_pretty(list)?,
+        )?;
+        Ok(())
     }
 }
 
@@ -617,6 +831,17 @@ fn to_upload_entry(entry: &Value) -> Value {
       "source": "upload",
       "model": entry.get("model"),
       "fileName": entry.get("fileName")
+    })
+}
+
+fn to_favorite_entry(entry: &Value) -> Value {
+    json!({
+      "id": entry.get("id"),
+      "name": entry.get("name"),
+      "source": "favorite",
+      "model": entry.get("model"),
+      "fileName": entry.get("fileName"),
+      "originId": entry.get("originId")
     })
 }
 

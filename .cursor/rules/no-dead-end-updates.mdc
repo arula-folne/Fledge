@@ -15,13 +15,16 @@ alwaysApply: true
 - debug / `tauri.dev.conf` / 別 identifier の成果物を製品リリースに載せる
 - 適用・再起動経路を壊す変更を、確認なしで製品に入れる（NSIS 後の起動、installDir、`--updated` 等）
 - 「次の版へ上がれない」世代ゲートや更新打ち切りを、ユーザー確認なしで新規追加する（既存の gen1/gen2 最終版は例外として維持）
+- 公開済みの版のインストーラを同じタグのまま差し替える（その版の利用者には届かない。次のパッチ版で出す）
+- 版番号がずれたビルドを出す（本体が旧版を名乗り続け、更新が終わらなくなる）
+- 更新の成否判定（インストール後の本体 FileVersion 照合・再試行・失敗時の旧版再起動と再試行案内）を外す・弱める
 
 ## リリース時に守ること
 
-1. 製品ビルドのみ: `pnpm tauri:build`（release / `net.folne.fledge`）
-2. 正規版は **asset 付き**で作成し `--latest`（または draft → upload → publish）。公開直後に `/releases/latest` の tag と `Fledge_*_x64-setup.exe` を確認
-3. stable 利用者向け版は Pre-release にしない。壊れた更新を隠す退避は一時のみとし、差し替えか次版で Latest を復旧する
-4. アプリ内更新の検出は GitHub Releases（stable = `/releases/latest`、prerelease チャネルは別）。チャネルと公開状態を食い違わせない
+1. リリースは `pnpm release` だけ（`release-procedure.mdc`）。インストーラのビルドと Release 作成は CI（`release.yml`）が行い、asset 付きで `--latest` を作って `/releases/latest` を検証する
+2. 手動の `gh release create` / `upload` / `edit`・手動タグは使わない
+3. stable 利用者向け版は Pre-release にしない。壊れた更新を隠す退避は一時のみとし、次版で Latest を復旧する
+4. アプリ内更新の検出は GitHub Releases（stable = `/releases/latest`、API 失敗時は web の `/releases/latest` リダイレクト）。チャネルと公開状態を食い違わせない
 
 ## 変更時のセルフチェック
 

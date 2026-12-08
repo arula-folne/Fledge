@@ -1,4 +1,4 @@
-//! Shared HTTP client + short-lived GET cache for Modrinth / folne catalog APIs.
+//! Shared HTTP client + short-lived GET cache for catalog APIs (Modrinth / folne / CurseForge).
 
 use crate::error::{CoreError, CoreResult};
 use parking_lot::Mutex;
@@ -86,10 +86,28 @@ pub async fn cached_json_get(
     user_agent: &str,
     accept_language: Option<&str>,
 ) -> CoreResult<Value> {
-    let cache_key = match accept_language {
+    cached_json_get_with_headers(url, user_agent, accept_language, &[]).await
+}
+
+/// Same as [`cached_json_get`], with extra request headers (e.g. `x-api-key`).
+/// Extra header values are never logged; cache keys include header *names* only when a key is present.
+pub async fn cached_json_get_with_headers(
+    url: &str,
+    user_agent: &str,
+    accept_language: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> CoreResult<Value> {
+    let mut cache_key = match accept_language {
         Some(lang) => format!("{url}\n{lang}"),
         None => url.to_string(),
     };
+    for (name, value) in extra_headers {
+        // 値はキャッシュキーに入れない（API キー等の漏洩防止）。有無だけ区別する。
+        cache_key.push('\n');
+        cache_key.push_str(name);
+        cache_key.push('=');
+        cache_key.push(if value.is_empty() { '0' } else { '1' });
+    }
     if let Some(hit) = cache_get(&cache_key) {
         return Ok(hit);
     }
@@ -102,6 +120,9 @@ pub async fn cached_json_get(
             .header("User-Agent", user_agent);
         if let Some(lang) = accept_language {
             req = req.header("Accept-Language", lang);
+        }
+        for (name, value) in extra_headers {
+            req = req.header(*name, *value);
         }
         let res = req.send().await;
         match res {

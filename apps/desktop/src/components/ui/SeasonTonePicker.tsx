@@ -52,7 +52,7 @@ export function SeasonTonePicker({ value, onChange, disabled = false }: Props) {
                   if (!disabled) onChange(tone)
                 }}
                 className={[
-                  'inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition-colors',
+                  'inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium transition-colors',
                   disabled ? 'cursor-not-allowed' : '',
                   selected
                     ? 'bg-[var(--color-accent-soft)] text-[var(--color-text)] shadow-[0_0_0_1px_var(--color-selection)]'

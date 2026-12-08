@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { viewportToLocalPx } from '../layout/fledgeUiScaleRoot'
 
 export type SlidingPillRect = {
   top: number
@@ -31,11 +32,12 @@ export function useSlidingSelectionPill(activeId: string, layoutKey?: string | n
     }
     const containerRect = container.getBoundingClientRect()
     const rect = el.getBoundingClientRect()
+    // 見た目 px → zoom 配下のローカル px
     setPill({
-      top: rect.top - containerRect.top + container.scrollTop,
-      left: rect.left - containerRect.left + container.scrollLeft,
-      width: rect.width,
-      height: rect.height,
+      top: viewportToLocalPx(rect.top - containerRect.top) + container.scrollTop,
+      left: viewportToLocalPx(rect.left - containerRect.left) + container.scrollLeft,
+      width: viewportToLocalPx(rect.width),
+      height: viewportToLocalPx(rect.height),
     })
   }, [activeId])
 

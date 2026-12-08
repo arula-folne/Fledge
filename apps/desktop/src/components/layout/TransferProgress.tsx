@@ -4,17 +4,11 @@ import {
   transferJobsDisplayKey,
 } from '../../features/transfers/transferSelectors'
 import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from './fledgeUiScaleRoot'
+import { getFledgeUiScaleRoot, getLocalRect, getLocalViewport } from './fledgeUiScaleRoot'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
-import {
-  IconCheck,
-  IconCoffee,
-  IconDownload,
-  IconPackages,
-  IconX,
-} from '@tabler/icons-react'
+import { IconCheck, IconCoffee, IconDownload, IconPackages, IconX } from '@tabler/icons-react'
 import type { InstanceProfile } from '@fledge/shared'
 import { ProgressBar } from '../ui/ProgressBar'
 import { fledgeApi } from '../../api/fledgeApi'
@@ -106,10 +100,7 @@ function openProgressItem(
   }
 }
 
-function statusLabel(
-  t: (key: string) => string,
-  status: string | undefined,
-): string | null {
+function statusLabel(t: (key: string) => string, status: string | undefined): string | null {
   if (status === 'completed') return t('header.progress.status.completed')
   if (status === 'failed') return t('header.progress.status.failed')
   if (status === 'cancelled') return t('header.progress.status.cancelled')
@@ -244,7 +235,9 @@ export function TransferProgress() {
   const primary = useMemo(() => {
     if (items.length === 0) return null
     if (pinnedJobId) {
-      const pinned = items.find((item) => item.kind === 'transfer' && item.job?.jobId === pinnedJobId)
+      const pinned = items.find(
+        (item) => item.kind === 'transfer' && item.job?.jobId === pinnedJobId,
+      )
       if (pinned) return pinned
     }
     return items[0]!
@@ -260,10 +253,11 @@ export function TransferProgress() {
     const update = () => {
       const el = rootRef.current
       if (!el) return
-      const rect = el.getBoundingClientRect()
-      const width = Math.min(22 * 16, window.innerWidth * 0.7)
+      const rect = getLocalRect(el)
+      const viewportWidth = getLocalViewport().width
+      const width = Math.min(22 * 16, viewportWidth * 0.7)
       let left = rect.left
-      left = Math.max(8, Math.min(left, window.innerWidth - width - 8))
+      left = Math.max(8, Math.min(left, viewportWidth - width - 8))
       setPanelPos({ top: rect.bottom + 6, left })
     }
     update()
@@ -311,7 +305,7 @@ export function TransferProgress() {
             data-fledge-install-view
             role="dialog"
             aria-label={t('header.progress.historyTitle')}
-            className="fixed z-[120] w-[min(22rem,70vw)] overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-sm"
+            className="fixed z-[120] w-[min(22rem,calc(70*var(--ui-vw)))] overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-sm"
             style={{ top: panelPos.top, left: panelPos.left }}
           >
             <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border)] px-2.5 py-1.5">
@@ -330,10 +324,10 @@ export function TransferProgress() {
               ) : null}
             </div>
 
-            <div className="max-h-[min(20rem,50vh)] overflow-y-auto overscroll-contain">
+            <div className="max-h-[min(20rem,calc(50*var(--ui-vh)))] overflow-y-auto overscroll-contain">
               {items.length > 0 ? (
                 <div className="border-b border-[var(--color-border)] py-1">
-                  <p className="px-2.5 py-1 text-[10px] font-semibold tracking-wide text-[var(--color-text-muted)]">
+                  <p className="px-2.5 py-1 text-[10px] font-medium tracking-wide text-[var(--color-text-muted)]">
                     {t('header.progress.historyActive')}
                     <span className="ml-1 tabular-nums">({items.length})</span>
                   </p>
@@ -351,7 +345,7 @@ export function TransferProgress() {
 
               {historyItems.length > 0 ? (
                 <div className="py-1">
-                  <p className="px-2.5 py-1 text-[10px] font-semibold tracking-wide text-[var(--color-text-muted)]">
+                  <p className="px-2.5 py-1 text-[10px] font-medium tracking-wide text-[var(--color-text-muted)]">
                     {t('header.progress.historyRecent')}
                   </p>
                   {historyItems.map((item) => (
@@ -377,14 +371,11 @@ export function TransferProgress() {
       : null
 
   return (
-    <div
-      ref={rootRef}
-      className="relative flex min-w-0 items-center gap-3 [contain:layout_style]"
-    >
-      <div className="relative size-10 shrink-0">
+    <div ref={rootRef} className="relative flex min-w-0 items-center gap-2 [contain:layout_style]">
+      <div className="relative size-9 shrink-0">
         {installing ? (
           <svg
-            className="pointer-events-none absolute inset-0 size-full animate-spin motion-reduce:animate-none [animation-duration:1.8s]"
+            className="pointer-events-none absolute inset-0 size-full animate-spin motion-reduce:animate-none [animation-duration:2.4s]"
             viewBox="0 0 36 36"
             aria-hidden
           >
@@ -394,8 +385,8 @@ export function TransferProgress() {
               r="15.5"
               fill="none"
               stroke="var(--color-accent)"
-              strokeOpacity="0.22"
-              strokeWidth="2.5"
+              strokeOpacity="0.14"
+              strokeWidth="2"
             />
             <circle
               cx="18"
@@ -403,9 +394,10 @@ export function TransferProgress() {
               r="15.5"
               fill="none"
               stroke="var(--color-accent)"
-              strokeWidth="2.5"
+              strokeOpacity="0.7"
+              strokeWidth="2"
               strokeLinecap="round"
-              strokeDasharray="22 76"
+              strokeDasharray="14 84"
             />
           </svg>
         ) : null}
@@ -413,7 +405,7 @@ export function TransferProgress() {
           type="button"
           className={[
             'absolute grid place-items-center rounded-full border transition',
-            installing ? 'inset-[3px]' : 'inset-0',
+            installing ? 'inset-[2px]' : 'inset-0',
             panelOpen
               ? 'border-[var(--color-border)] bg-[var(--color-hover)] text-[var(--color-text)]'
               : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]',
@@ -422,36 +414,28 @@ export function TransferProgress() {
           aria-label={t('header.progress.historyAria')}
           onClick={togglePanel}
         >
-          <IconDownload size={18} stroke={1.75} aria-hidden />
+          <IconDownload size={17} stroke={1.75} aria-hidden />
         </button>
         {installing ? (
-          <span className="absolute -right-0.5 -top-0.5 z-[1] grid min-w-[1.05rem] place-items-center rounded-full bg-[var(--color-surface)] px-1 text-[10px] font-semibold leading-[1.05rem] text-[var(--color-accent)] tabular-nums ring-1 ring-[var(--color-accent)]">
+          <span className="absolute -right-0.5 -top-0.5 z-[1] grid min-w-[1.05rem] place-items-center rounded-full bg-[var(--color-surface)] px-1 text-[10px] font-medium leading-[1.05rem] text-[var(--color-accent)] tabular-nums ring-1 ring-[var(--color-accent)]/60">
             {activeCount > 9 ? '9+' : activeCount}
           </span>
         ) : null}
       </div>
 
+      {/* 詳細はパネルへ。ヘッダーは細い一行だけにしてドラッグ領域と見た目の軽さを優先 */}
       {primary ? (
         <button
           type="button"
-          className="flex w-[min(17.6rem,34vw)] shrink-0 items-center gap-2 rounded-[var(--radius-sm)] px-1 py-0.5 text-left hover:bg-[var(--color-hover)]"
+          className="flex max-w-[min(12rem,calc(28*var(--ui-vw)))] shrink items-center gap-1.5 rounded-[var(--radius-sm)] px-1 py-0.5 text-left hover:bg-[var(--color-hover)]"
           onClick={() => openItem(primary)}
+          title={`${primary.title} · ${Math.round(primary.percent)}%`}
         >
           <ProgressItemIcon item={primary} instances={instances} />
-          <div className="min-w-0 flex-1">
-            <div className="mb-0.5 flex items-baseline gap-2">
-              <p className="min-w-0 truncate text-xs font-medium leading-4 text-[var(--color-text)]">
-                {primary.title}
-              </p>
-              <span className="shrink-0 text-[10px] leading-4 tabular-nums text-[var(--color-text-muted)]">
-                {Math.round(primary.percent)}%
-              </span>
-            </div>
-            <p className="mb-0.5 truncate text-[10px] leading-3 text-[var(--color-text-muted)]">
-              {primary.detail}
-            </p>
-            <ProgressBar percent={Math.round(primary.percent)} />
-          </div>
+          <span className="min-w-0 truncate text-[11px] leading-4 text-[var(--color-text-muted)]">
+            <span className="font-medium text-[var(--color-text)]">{primary.title}</span>
+            <span className="ml-1 tabular-nums">{Math.round(primary.percent)}%</span>
+          </span>
         </button>
       ) : null}
 

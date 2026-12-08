@@ -34,10 +34,18 @@ export const UpdateNoticeSchema = z.object({
 })
 export type UpdateNotice = z.infer<typeof UpdateNoticeSchema>
 
+/** 更新を適用したが旧版のまま起動した（インストーラが本体を置き換えられなかった） */
+export const UpdateFailedSchema = z.object({
+  fromVersion: z.string(),
+  toVersion: z.string(),
+})
+export type UpdateFailed = z.infer<typeof UpdateFailedSchema>
+
 export const AppStartupInfoSchema = z.object({
   isUpdatedStart: z.boolean(),
   isPostInstallStart: z.boolean(),
   updateNotice: UpdateNoticeSchema.nullable().optional(),
+  updateFailed: UpdateFailedSchema.nullable().optional(),
 })
 
 export type AppStartupInfo = z.infer<typeof AppStartupInfoSchema>
@@ -79,44 +87,93 @@ export const INSTANCE_ICON_VARIANTS = [
 ] as const
 export type InstanceIconVariant = (typeof INSTANCE_ICON_VARIANTS)[number]
 
+/**
+ * カード背景（左端から右へフェードするデザイン）。
+ * フィールド名は互換のため `backdrop` のまま（保存済みデータをそのまま読める）。
+ */
 export const INSTANCE_ICON_BACKDROPS = [
   'plain',
-  'solidInk',
-  'solidSnow',
-  'solidCrimson',
-  'solidEmerald',
-  'solidAmethyst',
-  'solidAmber',
-  'solidAzure',
-  'solidRose',
-  'solidTeal',
-  'sea',
-  'sky',
-  'grass',
-  'night',
-  'sunset',
-  'snowfield',
-  'cherry',
-  'mesa',
-  'nether',
-  'end',
-  'cave',
-  'aurora',
   'crystal',
-  'lava',
-  'deepDark',
-  'rainbow',
-  'goldVein',
-  'void',
-  'oceanDeep',
+  'sky',
+  'space',
+  'sakura',
+  'aurora',
+  'sunset',
+  'forest',
+  'sea',
+  'nether',
+  'snow',
+  'gold',
+  // Minecraft のバイオーム／世界にちなんだ背景
+  'plains',
+  'desert',
+  'jungle',
   'swamp',
+  'badlands',
+  'snowyPeaks',
+  'cave',
+  'mushroomFields',
+  'savanna',
+  'taiga',
+  'mangrove',
+  'lushCaves',
+  'deepDark',
+  'theEnd',
+  'iceSpikes',
+  'warpedForest',
+  'crimsonForest',
+  'paleGarden',
+  'flowerForest',
+  'village',
+  'amethystGeode',
 ] as const
 export type InstanceIconBackdrop = (typeof INSTANCE_ICON_BACKDROPS)[number]
+
+/** 旧「アイコン背景」ID → 近い新デザイン（保存済みインスタンスの見た目を引き継ぐ） */
+const LEGACY_BACKDROP_MAP: Record<string, InstanceIconBackdrop> = {
+  solidInk: 'plain',
+  solidSnow: 'snow',
+  solidCrimson: 'nether',
+  solidEmerald: 'forest',
+  solidAmethyst: 'amethystGeode',
+  solidAmber: 'gold',
+  solidAzure: 'sea',
+  solidRose: 'sakura',
+  solidTeal: 'sea',
+  grass: 'forest',
+  night: 'space',
+  snowfield: 'snow',
+  cherry: 'sakura',
+  mesa: 'badlands',
+  end: 'theEnd',
+  lava: 'nether',
+  rainbow: 'sky',
+  goldVein: 'gold',
+  void: 'theEnd',
+  oceanDeep: 'sea',
+}
+
+/** 保存値（旧 ID を含む）を現行のカード背景 ID に正規化する */
+export function normalizeInstanceBackdrop(value: string | undefined | null): InstanceIconBackdrop {
+  if (!value) return 'plain'
+  if ((INSTANCE_ICON_BACKDROPS as readonly string[]).includes(value)) {
+    return value as InstanceIconBackdrop
+  }
+  return LEGACY_BACKDROP_MAP[value] ?? 'plain'
+}
+
+/** 無地のカード背景の既定色。今までのスレートの中間色で、未指定の保存データもこの色になる */
+export const DEFAULT_PLAIN_BACKDROP_COLOR = '#3a4556'
 
 export const InstanceIconPresetSchema = z.object({
   variant: z.enum(INSTANCE_ICON_VARIANTS).catch('cube'),
   color: z.string().min(4).max(9).default('#f4f7fa'),
-  backdrop: z.enum(INSTANCE_ICON_BACKDROPS).catch('plain'),
+  backdrop: z.preprocess(
+    (v) => (typeof v === 'string' ? normalizeInstanceBackdrop(v) : v),
+    z.enum(INSTANCE_ICON_BACKDROPS).catch('plain'),
+  ),
+  /** 無地のときだけ使う色。イラスト背景では描画しない。未指定・不正な値は既定色として描く */
+  backdropColor: z.string().min(4).max(9).optional().catch(undefined),
 })
 export type InstanceIconPreset = z.infer<typeof InstanceIconPresetSchema>
 
@@ -250,8 +307,8 @@ export const ThemeFamilySchema = z.preprocess(
 )
 export type ThemeFamily = 'standard' | 'season' | 'custom'
 
-/** カスタムテーマの背景（新しい順・最大5件。超過分は手動削除が必要） */
-export const CUSTOM_THEME_HISTORY_MAX = 5
+/** カスタムテーマの背景（新しい順・最大10件。超過分は手動削除が必要） */
+export const CUSTOM_THEME_HISTORY_MAX = 10
 export const CustomThemeHistoryEntrySchema = z.object({
   id: z.string().min(1),
 })
@@ -260,6 +317,90 @@ export type CustomThemeHistoryEntry = z.infer<typeof CustomThemeHistoryEntrySche
 /** ランチャー UI の大きさ（zoom 係数はデスクトップ側） */
 export const UiScaleSchema = z.enum(['compact', 'normal', 'large', 'wide'])
 export type UiScale = z.infer<typeof UiScaleSchema>
+
+/**
+ * ホームのインスタンスカードの大きさ（1 = 最小 … 5 = 最大。既定 3）。
+ * 旧 string（compact / normal / large）は読み込み時に数値へ寄せる。
+ */
+export const LIBRARY_CARD_SIZE_MIN = 1
+export const LIBRARY_CARD_SIZE_MAX = 5
+export const LIBRARY_CARD_SIZE_DEFAULT = 3
+
+/**
+ * 標準（サイズ 3）のカード基準幅。お知らせの表示／非表示で幅は変えない。
+ * 非表示時はホームを全幅にして、同じサイズのまま列が +1 増えやすいようにする。
+ */
+export const LIBRARY_CARD_BASE_WIDTH_REM = 17.5
+
+/** ホーム一覧のカード間隔（`globals.css` の `--library-card-gap` と一致） */
+export const LIBRARY_CARD_GAP_REM = 0.5
+
+/** サイズ段階 → 基準幅に対する倍率 */
+export const LIBRARY_CARD_SIZE_FACTORS: Record<1 | 2 | 3 | 4 | 5, number> = {
+  1: 0.72,
+  2: 0.86,
+  3: 1,
+  4: 1.18,
+  5: 1.4,
+}
+
+const LEGACY_LIBRARY_CARD_SIZE: Record<string, number> = {
+  compact: 2,
+  normal: LIBRARY_CARD_SIZE_DEFAULT,
+  large: 4,
+}
+
+export const LibraryCardSizeSchema = z.preprocess((value) => {
+  if (typeof value === 'string' && value in LEGACY_LIBRARY_CARD_SIZE) {
+    return LEGACY_LIBRARY_CARD_SIZE[value]
+  }
+  return value
+}, z.number().int().min(LIBRARY_CARD_SIZE_MIN).max(LIBRARY_CARD_SIZE_MAX)).default(
+  LIBRARY_CARD_SIZE_DEFAULT,
+)
+export type LibraryCardSize = z.infer<typeof LibraryCardSizeSchema>
+
+/** カードサイズ設定 → 基準カード幅（rem） */
+export function libraryCardWidthRem(size: LibraryCardSize): number {
+  const factor = LIBRARY_CARD_SIZE_FACTORS[size as 1 | 2 | 3 | 4 | 5] ?? 1
+  return Math.round(LIBRARY_CARD_BASE_WIDTH_REM * factor * 100) / 100
+}
+
+/** 希望幅でコンテナに何列入るか */
+export function libraryCardColumnsForWidth(
+  preferredRem: number,
+  containerWidthPx: number,
+  remPx = 16,
+  gapRem = LIBRARY_CARD_GAP_REM,
+): number {
+  if (!(containerWidthPx > 0) || !(remPx > 0)) return 1
+  const gapPx = gapRem * remPx
+  const preferredPx = Math.max(preferredRem * remPx, 1)
+  return Math.max(1, Math.floor((containerWidthPx + gapPx) / (preferredPx + gapPx)))
+}
+
+/**
+ * 行の余り幅を列に均等配分したカード幅。
+ * 希望幅未満にはしない。1 列のときは巨大化を避け希望幅のまま。
+ */
+export function libraryCardFillWidthRem(opts: {
+  preferredRem: number
+  containerWidthPx: number
+  remPx?: number
+  gapRem?: number
+}): number {
+  const remPx = opts.remPx ?? 16
+  const gapRem = opts.gapRem ?? LIBRARY_CARD_GAP_REM
+  const { preferredRem, containerWidthPx } = opts
+  if (!(containerWidthPx > 0) || !(remPx > 0)) return preferredRem
+  const cols = libraryCardColumnsForWidth(preferredRem, containerWidthPx, remPx, gapRem)
+  if (cols <= 1) return preferredRem
+  const gapPx = gapRem * remPx
+  // 1px 余裕: 端数で列が落ちるのを防ぐ
+  const fillPx = (containerWidthPx - (cols - 1) * gapPx) / cols - 1
+  if (!(fillPx > 0)) return preferredRem
+  return Math.max(preferredRem, Math.floor((fillPx / remPx) * 100) / 100)
+}
 
 /**
  * UI サイズの物理基準（ノーマル＝表示倍率 1.0 のときの見た目）。
@@ -358,11 +499,13 @@ export type SkinModel = z.infer<typeof SkinModelSchema>
 export const SkinEntrySchema = z.object({
   id: z.string(),
   name: z.string(),
-  source: z.enum(['default', 'upload']),
+  source: z.enum(['default', 'upload', 'favorite']),
   model: SkinModelSchema,
   /** 相対パスまたは data URL / 組み込み ID */
   fileName: z.string().optional(),
   previewColor: z.string().optional(),
+  /** お気に入りの元スキン ID（★表示の対応付け用） */
+  originId: z.string().optional(),
 })
 export type SkinEntry = z.infer<typeof SkinEntrySchema>
 
@@ -445,6 +588,8 @@ export const SettingsSchemaBase = z.object({
   uiScale: UiScaleSchema.default('normal'),
   /** 3 = ノーマルを標準(1.0)に戻した世代。未満は読み込み時に移行する */
   uiScaleVersion: z.number().int().default(3),
+  /** ホームのインスタンスカードの大きさ（1〜5。既定 3 = 720p 時の標準幅） */
+  libraryCardSize: LibraryCardSizeSchema,
   startupPage: StartupPageSchema.default('home'),
   // 旧キー互換（読み込み時に吸収）
   fullscreen: z.boolean().optional(),
@@ -481,6 +626,11 @@ export const SettingsSchemaBase = z.object({
     })
     .default({ r: 91, g: 164, b: 217 }),
   hardwareAcceleration: z.boolean().default(true),
+  /**
+   * Minecraft 起動時に OS サンドボックスで隔離する（Modrinth sandbox）。
+   * 既定オフ。互換性確認中のため、オンにしたインスタンスのみ適用。
+   */
+  sandboxEnabled: z.boolean().default(false),
   minimizeOnLaunch: z.boolean().default(false),
   /** Minecraft 終了時に Fledge を最前面へ（他に起動中がなければ） */
   focusOnGameExit: z.boolean().default(false),
@@ -801,13 +951,19 @@ export const ContentCategorySchema = z.enum([
 ])
 export type ContentCategory = z.infer<typeof ContentCategorySchema>
 
-export const ContentSourceIdSchema = z.enum(['modrinth', 'folne', 'local'])
+export const ContentSourceIdSchema = z.enum(['modrinth', 'folne', 'curseforge', 'local'])
 export type ContentSourceId = z.infer<typeof ContentSourceIdSchema>
 
-/** 検索 UI で切り替える配布カタログ（local はインストール済みのみ） */
-export const ContentCatalogProviderIdSchema = z.enum(['modrinth', 'folne'])
+/** 検索 UI で切り替える配布カタログ（all=横断。local はインストール済みのみ） */
+export const ContentCatalogProviderIdSchema = z.enum([
+  'all',
+  'modrinth',
+  'curseforge',
+  'folne',
+])
 export type ContentCatalogProviderId = z.infer<typeof ContentCatalogProviderIdSchema>
 
+/** 実体のある配布元（インストール・お気に入りの provider） */
 export const ContentProviderIdSchema = ContentSourceIdSchema
 export type ContentProviderId = z.infer<typeof ContentProviderIdSchema>
 
@@ -842,7 +998,8 @@ export const ContentSearchQuerySchema = z.object({
   tags: z.array(z.string()).default([]),
   /** クライアント / サーバー対応で絞り込み */
   environments: z.array(ContentEnvironmentFilterSchema).default([]),
-  provider: ContentProviderIdSchema.default('modrinth'),
+  /** all のときは各配布元を横断検索（ローダー絞り込みは無視） */
+  provider: ContentCatalogProviderIdSchema.default('all'),
   sort: ContentSearchSortSchema.default('relevance'),
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().positive().max(50).default(10),
@@ -962,6 +1119,13 @@ export const ContentCategoryTagSchema = z.object({
   icon: z.string(),
 })
 export type ContentCategoryTag = z.infer<typeof ContentCategoryTagSchema>
+
+export const ContentLoaderTagSchema = z.object({
+  name: z.string(),
+  icon: z.string(),
+  supportedProjectTypes: z.array(z.string()).default([]),
+})
+export type ContentLoaderTag = z.infer<typeof ContentLoaderTagSchema>
 
 export const ContentInstallRequestSchema = z.object({
   instanceId: z.string().min(1),

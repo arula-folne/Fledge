@@ -1,6 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { IconPlus, IconTrash } from '@tabler/icons-react'
-import { CUSTOM_THEME_HISTORY_MAX, type CustomThemeHistoryEntry, type Settings } from '@fledge/shared'
+import {
+  CUSTOM_THEME_HISTORY_MAX,
+  type CustomThemeHistoryEntry,
+  type Settings,
+} from '@fledge/shared'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { fledgeApi } from '../../api/fledgeApi'
@@ -206,7 +210,9 @@ export function ThemeCustomPicker({ value, history, onSelect, onSettings }: Prop
                       style={{ transform: `skewX(${SKEW}deg)` }}
                     >
                       <IconPlus size={22} stroke={1.75} />
-                      <span className="text-[11px] font-semibold">{t('settings.customTheme.add')}</span>
+                      <span className="text-[11px] font-medium">
+                        {t('settings.customTheme.add')}
+                      </span>
                     </span>
                   </div>
                 </button>
@@ -222,7 +228,11 @@ export function ThemeCustomPicker({ value, history, onSelect, onSettings }: Prop
         ) : null}
         {error ? <p className="text-sm text-[var(--color-danger)]">{error}</p> : null}
       </div>
-      <ThemePreviewDialog open={preview !== null} preview={preview} onClose={() => setPreview(null)} />
+      <ThemePreviewDialog
+        open={preview !== null}
+        preview={preview}
+        onClose={() => setPreview(null)}
+      />
     </>
   )
 }

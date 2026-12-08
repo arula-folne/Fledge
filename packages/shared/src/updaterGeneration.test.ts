@@ -53,3 +53,10 @@ test('generation-2 apps exclude 0.5+ updates', () => {
   assert.equal(isEligibleGeneration2Update('0.5.0'), false)
   assert.equal(isEligibleGeneration2Update('0.5.0b'), false)
 })
+
+test('1.0+ is the latest generation, not generation 1', () => {
+  assert.equal(isGeneration1App('1.0.0'), false)
+  assert.equal(isGeneration2App('1.3.0'), false)
+  assert.equal(isEligibleGeneration1Update('1.0.0'), false)
+  assert.equal(isEligibleGeneration2Update('2.4.0'), false)
+})

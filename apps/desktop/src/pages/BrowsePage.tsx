@@ -9,20 +9,27 @@ import {
   useState,
 } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   type ContentCatalogProviderId,
   type ContentCategory,
+  type ContentEnvironmentFilter,
   type ContentLoaderFilter,
   type ContentProject,
   type ContentSearchQuery,
+  type InstanceProfile,
 } from '@fledge/shared'
 import { fledgeApi } from '../api/fledgeApi'
 import { PageNav } from '../components/ui/PageNav'
 import { ListPickDialog } from '../components/ui/ListPickDialog'
 import { Select } from '../components/ui/Select'
 import { ContentBrowseFilters } from '../features/content/ContentBrowseFilters'
+import {
+  asCatalogProvider,
+  resolveBackendProvider,
+} from '../features/content/contentCatalogProviders'
+import { ContentProviderComingSoon } from '../features/content/ContentProviderComingSoon'
 import { ContentProviderSourceTabs } from '../features/content/ContentProviderSourceTabs'
 import { ContentSearchBar } from '../features/content/ContentSearchBar'
 import {
@@ -74,6 +81,7 @@ function buildSearchInput(input: {
   gameVersion: string
   loaders: ContentLoaderFilter[]
   tags: string[]
+  environments: ContentEnvironmentFilter[]
   sort: FavoriteSort
   page: number
   pageSize: number
@@ -82,9 +90,9 @@ function buildSearchInput(input: {
     query: input.debouncedQuery,
     category: input.category,
     gameVersion: input.gameVersion.trim() || undefined,
-    loaders: needsLoaders(input.category) ? input.loaders : [],
+    loaders: input.provider === 'all' || !needsLoaders(input.category) ? [] : input.loaders,
     tags: input.tags,
-    environments: [],
+    environments: input.environments,
     provider: input.provider,
     sort: toContentSearchSort(input.sort),
     offset: (input.page - 1) * input.pageSize,
@@ -105,26 +113,36 @@ function keepSearchDataForSameCategory<T>(
 export default function BrowsePage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
-  const [catalogProvider, setCatalogProvider] = useState<ContentCatalogProviderId>('modrinth')
+  const [catalogProvider, setCatalogProvider] = useState<ContentCatalogProviderId>('all')
   const [searchTab, setSearchTab] = useState<ContentSearchTab>(defaultBrowsePageTab())
   const [favoriteCategory, setFavoriteCategory] = useState<FavoriteCategoryFilter>('all')
   const [query, setQuery] = useState('')
   const [gameVersion, setGameVersion] = useState('')
-  const [loaders, setLoaders] = useState<ContentLoaderFilter[]>(['fabric', 'neoforge', 'forge', 'quilt'])
+  const [loaders, setLoaders] = useState<ContentLoaderFilter[]>([
+    'fabric',
+    'neoforge',
+    'forge',
+    'quilt',
+  ])
   const [tags, setTags] = useState<string[]>([])
+  const [environments, setEnvironments] = useState<ContentEnvironmentFilter[]>([])
   const [sort, setSort] = useState<FavoriteSort>('downloads')
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(DEFAULT_PAGE_SIZE)
   const [page, setPage] = useState(1)
   const listScrollRef = useRef<HTMLDivElement>(null)
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [selectedProject, setSelectedProject] = useState<ContentProject | null>(null)
+  const [selectedCache, setSelectedCache] = useState<ContentProject | null>(null)
   const [versionTarget, setVersionTarget] = useState<ContentProject | null>(null)
   const attemptedVersionTarget = useRef<ContentProject | null>(null)
+  const projectParam = searchParams.get('project')
 
   const { favorites, isFavorite, toggleFavorite } = useContentFavorites()
-  const favoriteScope: FavoriteCategoryFilter = isFavoritesTab(searchTab) ? favoriteCategory : searchTab
+  const favoriteScope: FavoriteCategoryFilter = isFavoritesTab(searchTab)
+    ? favoriteCategory
+    : searchTab
   const tagCategory = favoriteScope === 'all' ? 'all' : favoriteScope
   const tagIcons = useModrinthTagIcons(tagCategory)
   const filterCategory = tagCategory === 'all' ? 'mod' : tagCategory
@@ -135,6 +153,18 @@ export default function BrowsePage() {
     staleTime: 10 * 60_000,
   })
 
+  const providersQuery = useQuery({
+    queryKey: ['content-providers'],
+    queryFn: () => fledgeApi.content.providers(),
+    staleTime: 60_000,
+  })
+  const catalogUnavailableReason = useMemo(() => {
+    if (catalogProvider === 'all') return null
+    const row = providersQuery.data?.find((p) => p.id === catalogProvider)
+    if (!row || row.available) return null
+    return row.unavailableReasonKey ?? 'content.provider.comingSoonBody'
+  }, [providersQuery.data, catalogProvider])
+
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedQuery(query.trim()), 400)
     return () => window.clearTimeout(id)
@@ -142,7 +172,17 @@ export default function BrowsePage() {
 
   useEffect(() => {
     setPage(1)
-  }, [debouncedQuery, searchTab, favoriteCategory, gameVersion, loaders, tags, sort, pageSize])
+  }, [
+    debouncedQuery,
+    searchTab,
+    favoriteCategory,
+    gameVersion,
+    loaders,
+    tags,
+    environments,
+    sort,
+    pageSize,
+  ])
 
   useEffect(() => {
     listScrollRef.current?.scrollTo({ top: 0 })
@@ -157,6 +197,7 @@ export default function BrowsePage() {
 
   useEffect(() => {
     setTags([])
+    setEnvironments([])
     setQuery('')
     setDebouncedQuery('')
   }, [searchTab, favoriteCategory])
@@ -189,6 +230,7 @@ export default function BrowsePage() {
         gameVersion,
         loaders,
         tags,
+        environments,
         sort,
         page,
         pageSize,
@@ -200,6 +242,7 @@ export default function BrowsePage() {
       gameVersion,
       loaders,
       tags,
+      environments,
       sort,
       page,
       pageSize,
@@ -209,7 +252,7 @@ export default function BrowsePage() {
   const searchQuery = useQuery({
     queryKey: ['content-search', searchInput],
     queryFn: () => fledgeApi.content.search(searchInput),
-    enabled: !selectedProject && !isFavoritesTab(searchTab),
+    enabled: !projectParam && !isFavoritesTab(searchTab) && !catalogUnavailableReason,
     placeholderData: (previousData, previousQuery) =>
       keepSearchDataForSameCategory(previousData, previousQuery, filterCategory),
     staleTime: 90_000,
@@ -229,7 +272,7 @@ export default function BrowsePage() {
     queryFn: () =>
       fledgeApi.content.listVersions({
         projectId: versionTarget!.id,
-        provider: versionTarget!.provider === 'folne' ? 'folne' : 'modrinth',
+        provider: asCatalogProvider(versionTarget!.provider),
         gameVersion: gameVersion.trim() || undefined,
         loaders,
       }),
@@ -261,7 +304,11 @@ export default function BrowsePage() {
           ? err.messageKey
           : null
       const detail =
-        err && typeof err === 'object' && 'detail' in err && err.detail && typeof err.detail === 'object'
+        err &&
+        typeof err === 'object' &&
+        'detail' in err &&
+        err.detail &&
+        typeof err.detail === 'object'
           ? (err.detail as Record<string, string>)
           : undefined
       if (key && key.startsWith('content.error.')) {
@@ -273,11 +320,16 @@ export default function BrowsePage() {
       setError(message)
       useInstanceCreateStore.getState().setLastError(message)
     },
-    onSuccess: async (profile) => {
+    onSuccess: (profile) => {
       attemptedVersionTarget.current = null
-      await queryClient.invalidateQueries({ queryKey: ['instances'] })
-      await queryClient.invalidateQueries({ queryKey: ['settings'] })
-      useInstanceCreateStore.getState().unmarkCreating(profile.id)
+      queryClient.setQueryData<InstanceProfile[]>(['instances'], (prev) => {
+        if (!prev) return [profile]
+        if (prev.some((p) => p.id === profile.id)) return prev
+        return [...prev, profile]
+      })
+      void queryClient.invalidateQueries({ queryKey: ['instances'] })
+      void queryClient.invalidateQueries({ queryKey: ['settings'] })
+      // creating 解除は進捗イベント（instanceReady）に任せる
       void fledgeApi.launch.prepare(profile.id).catch(() => {
         /* 裏で準備。失敗しても作成自体は成功 */
       })
@@ -336,8 +388,8 @@ export default function BrowsePage() {
         packVersionsQuery.isPending
           ? t('instances.versionsLoading')
           : packVersionsQuery.isError
-          ? t('content.createVersionError')
-          : t('content.noCompatVersions')
+            ? t('content.createVersionError')
+            : t('content.noCompatVersions')
       }
       onSelect={(versionId) => {
         if (!versionTarget) return
@@ -371,9 +423,16 @@ export default function BrowsePage() {
       }),
     [favorites, debouncedQuery, sort],
   )
-  const favoriteCategoryCounts = useMemo(() => countFavoriteCategories(favoritePool), [favoritePool])
+  const favoriteCategoryCounts = useMemo(
+    () => countFavoriteCategories(favoritePool),
+    [favoritePool],
+  )
   const favoriteCategoryTabs = useMemo(
-    () => favoriteFilterTabs(contentTabsAsCategories(browsePageSearchTabs()), favoritePool.map((p) => p.projectType)),
+    () =>
+      favoriteFilterTabs(
+        contentTabsAsCategories(browsePageSearchTabs()),
+        favoritePool.map((p) => p.projectType),
+      ),
     [favoritePool],
   )
 
@@ -402,6 +461,67 @@ export default function BrowsePage() {
     return { ok, ng }
   }, [favoriteResults.all, gameVersion])
 
+  const selectedFromHits = useMemo(() => {
+    if (!projectParam) return null
+    if (selectedCache && (selectedCache.id === projectParam || selectedCache.slug === projectParam)) {
+      return selectedCache
+    }
+    const fromHits = hits.find((hit) => hit.id === projectParam || hit.slug === projectParam)
+    if (fromHits) return fromHits
+    return (
+      favoriteResults.all.find((hit) => hit.id === projectParam || hit.slug === projectParam) ?? null
+    )
+  }, [projectParam, selectedCache, hits, favoriteResults.all])
+
+  const projectQuery = useQuery({
+    queryKey: ['content-project-browse-page', catalogProvider, projectParam],
+    queryFn: () =>
+      fledgeApi.content.getProject(
+        projectParam!,
+        resolveBackendProvider(catalogProvider, selectedFromHits?.provider),
+      ),
+    enabled: Boolean(projectParam) && !selectedFromHits,
+    staleTime: 60_000,
+  })
+
+  const selectedProject = projectParam
+    ? (selectedFromHits ?? projectQuery.data?.project ?? null)
+    : null
+
+  useEffect(() => {
+    if (!projectParam) setSelectedCache(null)
+  }, [projectParam])
+
+  const openProject = useCallback(
+    (hit: ContentProject) => {
+      setError(null)
+      setSelectedCache(hit)
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.set('project', hit.slug || hit.id)
+          return next
+        },
+        { replace: false },
+      )
+    },
+    [setSearchParams],
+  )
+
+  const backFromProject = useCallback(() => {
+    setError(null)
+    setSelectedCache(null)
+    // 詳細は push 済みなので、戻るはクエリを外して探索一覧へ（ホームへは飛ばない）
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete('project')
+        return next
+      },
+      { replace: true },
+    )
+  }, [setSearchParams])
+
   const searchErrorMessage = (() => {
     if (!searchQuery.isError) return null
     const err = searchQuery.error
@@ -413,11 +533,12 @@ export default function BrowsePage() {
     if (key === 'content.searchRateLimited') return t('content.searchRateLimited')
     if (key === 'content.searchFailed') return t('content.searchFailed')
     if (err instanceof Error && /timed?\s*out/i.test(err.message)) return t('content.searchTimeout')
-    if (err instanceof Error && /429|rate.?limit/i.test(err.message)) return t('content.searchRateLimited')
+    if (err instanceof Error && /429|rate.?limit/i.test(err.message))
+      return t('content.searchRateLimited')
     return err instanceof Error && err.message ? err.message : t('content.searchFailed')
   })()
 
-  if (selectedProject) {
+  if (projectParam) {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
         {error ? (
@@ -425,22 +546,40 @@ export default function BrowsePage() {
             {error}
           </p>
         ) : null}
-        <Suspense fallback={<p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>}>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ContentProjectView
-              hit={selectedProject}
-              gameVersion={gameVersion}
-              loaders={loaders}
-              createMode
-              creating={createMutation.isPending}
-              onBack={() => {
-                setError(null)
-                setSelectedProject(null)
-              }}
-              onInstall={(versionId) => requestCreateWithVersion(selectedProject, versionId)}
-            />
+        {selectedProject ? (
+          <Suspense
+            fallback={<p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>}
+          >
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <ContentProjectView
+                hit={selectedProject}
+                gameVersion={gameVersion}
+                loaders={loaders}
+                createMode
+                creating={createMutation.isPending}
+                onBack={backFromProject}
+                onInstall={(versionId) => requestCreateWithVersion(selectedProject, versionId)}
+              />
+            </div>
+          </Suspense>
+        ) : projectQuery.isError ? (
+          <div className="flex flex-col gap-2 p-2">
+            <p className="text-sm text-[var(--color-danger)]">
+              {projectQuery.error instanceof Error
+                ? projectQuery.error.message
+                : String(projectQuery.error)}
+            </p>
+            <button
+              type="button"
+              className="self-start text-sm text-[var(--color-accent)] underline"
+              onClick={backFromProject}
+            >
+              {t('common.back')}
+            </button>
           </div>
-        </Suspense>
+        ) : (
+          <p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>
+        )}
         {versionDialog}
       </div>
     )
@@ -448,9 +587,9 @@ export default function BrowsePage() {
 
   return (
     <div className="flex h-full min-h-0 flex-1 items-stretch gap-2 overflow-hidden">
-      <div className="flex min-h-0 w-[18%] min-w-36 max-w-52 shrink-0 flex-col gap-1.5">
+      <div className="flex min-h-0 w-[21%] min-w-40 max-w-64 shrink-0 flex-col gap-1.5">
         <header className="shrink-0">
-          <h1 className="text-lg font-semibold leading-tight text-[var(--color-text)]">
+          <h1 className="text-lg font-medium leading-tight text-[var(--color-text)]">
             {t('content.browsePageTitle')}
           </h1>
           <p className="mt-0.5 text-sm leading-snug text-[var(--color-text-muted)]">
@@ -462,14 +601,18 @@ export default function BrowsePage() {
           gameVersion={gameVersion}
           loaders={loaders}
           tags={tags}
+          environments={environments}
           versionOptions={versionOptions}
+          hideLoaders={catalogProvider === 'all'}
           onGameVersion={setGameVersion}
           onLoaders={setLoaders}
           onTags={setTags}
+          onEnvironments={setEnvironments}
           onReset={() => {
             setGameVersion('')
             setLoaders(['fabric', 'neoforge', 'forge', 'quilt'])
             setTags([])
+            setEnvironments([])
           }}
         />
       </div>
@@ -564,44 +707,53 @@ export default function BrowsePage() {
                   }))}
                 />
               </label>
-              <div className="ml-auto mr-8 shrink-0">
+              <div className="ml-auto mr-6 shrink-0 pl-3">
                 <PageNav page={page} pageCount={pageCount} onChange={setPage} />
               </div>
             </div>
           </div>
 
           <>
-          {error ? (
-            <p className="rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
-              {error}
-            </p>
-          ) : null}
-          {searchErrorMessage ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
-              <p className="min-w-0 flex-1">{searchErrorMessage}</p>
-              <button
-                type="button"
-                className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-accent)] px-2.5 py-1 text-sm font-medium text-[var(--color-on-accent)]"
-                onClick={() => void searchQuery.refetch()}
-              >
-                {t('common.retry')}
-              </button>
-            </div>
-          ) : null}
+            {catalogUnavailableReason && !isFavoritesTab(searchTab) ? (
+              <ContentProviderComingSoon
+                provider={catalogProvider}
+                reasonKey={catalogUnavailableReason}
+              />
+            ) : null}
+            {error ? (
+              <p className="rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
+                {error}
+              </p>
+            ) : null}
+            {searchErrorMessage ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-sm)] bg-[var(--color-danger)]/15 px-2.5 py-1.5 text-sm text-[var(--color-danger)]">
+                <p className="min-w-0 flex-1">{searchErrorMessage}</p>
+                <button
+                  type="button"
+                  className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-accent)] px-2.5 py-1 text-sm font-medium text-[var(--color-on-accent)]"
+                  onClick={() => void searchQuery.refetch()}
+                >
+                  {t('common.retry')}
+                </button>
+              </div>
+            ) : null}
 
-          {isFavoritesTab(searchTab) ? (
-            <p className="rounded-[var(--radius-sm)] border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/60 px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--color-text-muted)]">
-              {gameVersion.trim()
-                ? t('content.favorite.compatDebugBanner', {
-                    version: gameVersion,
-                    ok: favoriteCompatSummary.ok,
-                    ng: favoriteCompatSummary.ng,
-                  })
-                : t('content.favorite.compatDebugNoTarget')}
-            </p>
-          ) : null}
+            {isFavoritesTab(searchTab) ? (
+              <p className="rounded-[var(--radius-sm)] border border-dashed border-[var(--color-border)] bg-[var(--color-bg)]/60 px-2.5 py-1.5 font-mono text-[11px] leading-snug text-[var(--color-text-muted)]">
+                {gameVersion.trim()
+                  ? t('content.favorite.compatDebugBanner', {
+                      version: gameVersion,
+                      ok: favoriteCompatSummary.ok,
+                      ng: favoriteCompatSummary.ng,
+                    })
+                  : t('content.favorite.compatDebugNoTarget')}
+              </p>
+            ) : null}
 
-            {searchQuery.isPending && !searchQuery.data && !isFavoritesTab(searchTab) ? (
+            {catalogUnavailableReason &&
+            !isFavoritesTab(searchTab) ? null : searchQuery.isPending &&
+              !searchQuery.data &&
+              !isFavoritesTab(searchTab) ? (
               <p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>
             ) : searchQuery.isError && hits.length === 0 ? null : hits.length === 0 ? (
               <p className="text-sm text-[var(--color-text-muted)]">
@@ -618,46 +770,44 @@ export default function BrowsePage() {
                 renderRow={(hit, index) => {
                   const compatible = projectSupportsGameVersion(hit, gameVersion)
                   return (
-                  <ContentSearchHitRow
-                    key={`${hit.provider}:${hit.id}`}
-                    hit={hit}
-                    index={index}
-                    tagIcons={tagIcons}
-                    mode="create"
-                    installing={
-                      createMutation.isPending && createMutation.variables?.id === hit.id
-                    }
-                    installed={false}
-                    favorited={isFavorite(hit.id)}
-                    incompatible={isFavoritesTab(searchTab) && !compatible}
-                    compatDebug={
-                      isFavoritesTab(searchTab)
-                        ? t('content.favorite.compatDebug', {
-                            status: compatible
-                              ? hit.gameVersions.length === 0
-                                ? t('content.favorite.compatUnknown')
-                                : t('content.favorite.compatOk')
-                              : t('content.favorite.compatNg'),
-                            version: gameVersion.trim() || '—',
-                            versions: formatGameVersionList(hit.gameVersions),
-                          })
-                        : null
-                    }
-                    onToggleFavorite={() => toggleFavorite(hit)}
-                    onOpen={() => {
-                      setError(null)
-                      setSelectedProject(hit)
-                    }}
-                    onInstall={() => requestCreateWithVersion(hit)}
-                  />
+                    <ContentSearchHitRow
+                      key={`${hit.provider}:${hit.id}`}
+                      hit={hit}
+                      index={index}
+                      tagIcons={tagIcons}
+                      showProvider={catalogProvider === 'all'}
+                      mode="create"
+                      installing={
+                        createMutation.isPending && createMutation.variables?.id === hit.id
+                      }
+                      installed={false}
+                      favorited={isFavorite(hit.id)}
+                      incompatible={isFavoritesTab(searchTab) && !compatible}
+                      compatDebug={
+                        isFavoritesTab(searchTab)
+                          ? t('content.favorite.compatDebug', {
+                              status: compatible
+                                ? hit.gameVersions.length === 0
+                                  ? t('content.favorite.compatUnknown')
+                                  : t('content.favorite.compatOk')
+                                : t('content.favorite.compatNg'),
+                              version: gameVersion.trim() || '—',
+                              versions: formatGameVersionList(hit.gameVersions),
+                            })
+                          : null
+                      }
+                      onToggleFavorite={() => toggleFavorite(hit)}
+                      onOpen={() => openProject(hit)}
+                      onInstall={() => requestCreateWithVersion(hit)}
+                    />
                   )
                 }}
               />
             )}
 
-          <div className="flex min-h-9 items-center justify-end border-t border-[var(--color-border)] pr-8 pt-2">
-            <PageNav page={page} pageCount={pageCount} onChange={setPage} />
-          </div>
+            <div className="flex min-h-12 items-center justify-end border-t border-[var(--color-border)] py-3 pr-6">
+              <PageNav page={page} pageCount={pageCount} onChange={setPage} />
+            </div>
           </>
         </div>
       </div>

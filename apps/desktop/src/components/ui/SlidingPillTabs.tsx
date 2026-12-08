@@ -32,6 +32,12 @@ type Props = {
    * 既定 true（インスタンス詳細・コンテンツ検索など）。
    */
   framed?: boolean
+  /**
+   * ホイール操作。
+   * navigate: タブ切替／横スクロール（検索カテゴリ向け、既定）
+   * passthrough: 何もしない（設定の on/off 行など縦スクロール中に置く場合）
+   */
+  wheelBehavior?: 'navigate' | 'passthrough'
   className?: string
   'aria-label'?: string
 }
@@ -53,6 +59,7 @@ export function SlidingPillTabs({
   onPrefetch,
   size = 'sm',
   framed = true,
+  wheelBehavior = 'navigate',
   className = '',
   'aria-label': ariaLabel,
 }: Props) {
@@ -125,6 +132,7 @@ export function SlidingPillTabs({
 
   // React の onWheel は passive になり縦スクロールを止められないことがあるため、native + passive:false
   useEffect(() => {
+    if (wheelBehavior === 'passthrough') return
     const el = listRef.current
     if (!el) return
 
@@ -164,7 +172,7 @@ export function SlidingPillTabs({
 
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [wheelBehavior])
 
   // 固定高さ + leading-none で行ボックス下寄りを防ぐ（少し余白を持たせる）
   const sizeClass =

@@ -2,7 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from '../../components/layout/fledgeUiScaleRoot'
+import {
+  getFledgeUiScaleRoot,
+  getLocalRect,
+  getLocalViewport,
+} from '../../components/layout/fledgeUiScaleRoot'
 import { IconUser } from '@tabler/icons-react'
 import { fledgeApi } from '../../api/fledgeApi'
 import { applyLoggedInAccount, loadSessionQuery, sessionQueryOptions } from './sessionCache'
@@ -64,8 +68,7 @@ export function AccountChip() {
   const selectedSkinId = settingsQuery.data?.selectedSkinId
   const account = sessionQuery.data?.account
   /** 期限切れ・未ログインはスキン顔を出さず汎用アイコンにする */
-  const showUserFace =
-    Boolean(account) && authStatus !== 'expired' && authStatus !== 'logged_out'
+  const showUserFace = Boolean(account) && authStatus !== 'expired' && authStatus !== 'logged_out'
 
   const chipFaceQuery = useQuery({
     queryKey: ['account-face', selectedSkinId, 32],
@@ -110,15 +113,16 @@ export function AccountChip() {
     const update = () => {
       const el = rootRef.current
       if (!el) return
-      const rect = el.getBoundingClientRect()
-      const width = Math.min(18 * 16, window.innerWidth - 16)
-      const right = Math.max(8, window.innerWidth - rect.right)
+      const rect = getLocalRect(el)
+      const viewport = getLocalViewport()
+      const width = Math.min(18 * 16, viewport.width - 16)
+      const right = Math.max(8, viewport.width - rect.right)
       let top = rect.bottom + 8
       const approxHeight = 320
-      if (top + approxHeight > window.innerHeight - 8) {
+      if (top + approxHeight > viewport.height - 8) {
         top = Math.max(8, rect.top - approxHeight - 8)
       }
-      setPanelPos({ top, right: Math.min(right, window.innerWidth - width - 8) })
+      setPanelPos({ top, right: Math.min(right, viewport.width - width - 8) })
     }
     update()
     window.addEventListener('resize', update)
@@ -150,9 +154,7 @@ export function AccountChip() {
 
   const accounts = accountsQuery.data ?? []
   const faceUrl = showUserFace ? (chipFaceQuery.data ?? mcFaceUrl(account, 32)) : null
-  const popupFaceUrl = showUserFace
-    ? (chipFaceQuery.data ?? mcFaceUrl(account, 48))
-    : null
+  const popupFaceUrl = showUserFace ? (chipFaceQuery.data ?? mcFaceUrl(account, 48)) : null
 
   const chipLabel =
     authStatus === 'logging_in'
@@ -195,7 +197,7 @@ export function AccountChip() {
                 <LoggedOutUserIcon size={48} />
               )}
               <div className="min-w-0 space-y-1">
-                <p className="truncate text-sm font-semibold text-[var(--color-text)]">
+                <p className="truncate text-sm font-medium text-[var(--color-text)]">
                   {account?.displayName ?? t('auth.status.loggedOut')}
                 </p>
                 <p
@@ -213,7 +215,9 @@ export function AccountChip() {
 
             {accounts.length > 0 ? (
               <div className="mt-3 space-y-1 border-t border-[var(--color-border)] pt-3">
-                <p className="mb-1 text-[11px] text-[var(--color-text-muted)]">{t('auth.savedAccounts')}</p>
+                <p className="mb-1 text-[11px] text-[var(--color-text-muted)]">
+                  {t('auth.savedAccounts')}
+                </p>
                 <ul className="max-h-40 space-y-1 overflow-auto">
                   {accounts.map((a) => {
                     const active = a.id === account?.id
@@ -240,7 +244,7 @@ export function AccountChip() {
                           )}
                           <span className="min-w-0 flex-1 truncate">{a.displayName}</span>
                           {active ? (
-                            <span className="text-[10px] font-semibold">{t('auth.active')}</span>
+                            <span className="text-[10px] font-medium">{t('auth.active')}</span>
                           ) : null}
                         </button>
                       </li>
@@ -276,7 +280,7 @@ export function AccountChip() {
       : null
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative" data-fledge-tutorial="tutorial-account">
       <button
         type="button"
         className="flex items-center gap-2 rounded-[var(--radius-sm)] px-1 py-0.5 text-left transition hover:bg-[var(--color-hover)]"

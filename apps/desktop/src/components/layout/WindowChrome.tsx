@@ -2,8 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { contentUiZoomFactor, type UiScale } from '@fledge/shared'
 import { fledgeApi } from '../../api/fledgeApi'
-import { FLEDGE_UI_SCALE_ROOT_ID } from './fledgeUiScaleRoot'
+import { FLEDGE_UI_SCALE_ROOT_ID, setFledgeUiZoom } from './fledgeUiScaleRoot'
 import { TitleBar } from './TitleBar'
+
+/** これ以下の高さ（zoom 後）を「低い画面」とみなす */
+const SHORT_SCREEN_MAX_HEIGHT = 640
 
 /** page zoom の影響を避け、ウィンドウの論理サイズに近い値を取る */
 function readWindowLogicalSize(): { w: number; h: number } {
@@ -45,11 +48,18 @@ export function WindowChrome({ children }: { children: ReactNode }) {
   }, [])
 
   const contentZoom = contentUiZoomFactor(uiScale, viewport.w, viewport.h)
+  setFledgeUiZoom(contentZoom)
 
   useEffect(() => {
     document.documentElement.style.setProperty('--titlebar-offset', '2rem')
     document.documentElement.style.setProperty('--fledge-content-zoom', String(contentZoom))
-  }, [contentZoom])
+    // メディアクエリは zoom を考慮しないので、zoom 後の実効高さで「低い画面」かを判定する（`ui-short:` バリアント用）
+    const localHeight = window.innerHeight / contentZoom
+    document.documentElement.toggleAttribute(
+      'data-ui-short',
+      localHeight <= SHORT_SCREEN_MAX_HEIGHT,
+    )
+  }, [contentZoom, viewport.h])
 
   return (
     <div className="flex h-full flex-col">

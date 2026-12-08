@@ -1,11 +1,23 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties } from 'react'
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+} from 'react'
 import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from '../components/layout/fledgeUiScaleRoot'
+import {
+  getFledgeUiScaleRoot,
+  getLocalRect,
+  getLocalViewport,
+} from '../components/layout/fledgeUiScaleRoot'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
-  IconArrowLeft,
   IconCopy,
   IconFileText,
   IconFolder,
@@ -23,16 +35,12 @@ import {
 } from '@tabler/icons-react'
 import {
   DEFAULT_INSTANCE_ICON_PRESET,
-  loaderToContentFilters,
-  pickPreferredContentVersion,
   requiredJavaMajor,
-  type InstalledContent,
   type InstanceIconPreset,
   type InstanceSubfolder,
   type Loader,
 } from '@fledge/shared'
 import { fledgeApi } from '../api/fledgeApi'
-import { mapWithConcurrency } from '../utils/mapWithConcurrency'
 import { RouteErrorBoundary } from '../components/RouteErrorBoundary'
 import { Button } from '../components/ui/Button'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
@@ -46,9 +54,17 @@ import {
   sameIconPreset,
   type InstanceIconFilePick,
 } from '../features/instances/instanceIconPresets'
-import { InstanceLaunchButton } from '../features/instances/InstanceLaunchButton'
+import {
+  InstanceHeaderIdentity,
+  InstanceHeaderLaunchButton,
+} from '../features/instances/InstanceHeaderBanner'
 import { InstanceLogConsole } from '../features/instances/InstanceLogConsole'
 import { InstanceVersionEditDialog } from '../features/instances/InstanceVersionEditDialog'
+import {
+  applyCompatPlan,
+  VersionContentCompatDialog,
+  type CompatPlan,
+} from '../features/instances/VersionContentCompatDialog'
 import { ScreenshotsTab } from '../features/instances/ScreenshotsTab'
 import { ExportMrpackDialog } from '../features/content/ExportMrpackDialog'
 import { formatLastPlayed, formatLoaderLabel } from '../features/instances/instanceMeta'
@@ -134,7 +150,7 @@ function FolderButton({
           >
             <Icon size={22} stroke={1.6} aria-hidden />
           </span>
-          <span className="w-full truncate text-left text-sm font-semibold leading-none text-[var(--color-text)]">
+          <span className="w-full truncate text-left text-sm font-medium leading-none text-[var(--color-text)]">
             {label}
           </span>
         </div>
@@ -174,9 +190,7 @@ export default function LibraryDetailPage() {
     loader: Loader
   } | null>(null)
   const settingsOpen = editingInstanceId === instanceId
-  const contentOpsLocked = useLaunchStore((s) =>
-    isInstanceContentOpsLocked(s.stateFor(instanceId)),
-  )
+  const contentOpsLocked = useLaunchStore((s) => isInstanceContentOpsLocked(s.stateFor(instanceId)))
 
   const instanceQuery = useQuery({
     queryKey: ['instances', instanceId],
@@ -263,6 +277,44 @@ export default function LibraryDetailPage() {
     },
   })
 
+  const renameMutation = useMutation({
+    mutationFn: async (name: string) => {
+      if (!instance) throw new Error('no instance')
+      return fledgeApi.instances.update(instance.id, { name })
+    },
+    onMutate: async (name) => {
+      if (!instance) return
+      await queryClient.cancelQueries({ queryKey: ['instances'] })
+      const previousList = queryClient.getQueryData(['instances'])
+      const previousOne = queryClient.getQueryData(['instances', instance.id])
+      queryClient.setQueryData(['instances'], (old: unknown) => {
+        if (!Array.isArray(old)) return old
+        return old.map((item) =>
+          item && typeof item === 'object' && 'id' in item && item.id === instance.id
+            ? { ...item, name }
+            : item,
+        )
+      })
+      queryClient.setQueryData(['instances', instance.id], (old: unknown) =>
+        old && typeof old === 'object' ? { ...old, name } : old,
+      )
+      setDraft((d) => (d ? { ...d, name } : d))
+      return { previousList, previousOne }
+    },
+    onError: (err, _name, ctx) => {
+      if (ctx?.previousList !== undefined) {
+        queryClient.setQueryData(['instances'], ctx.previousList)
+      }
+      if (instance && ctx?.previousOne !== undefined) {
+        queryClient.setQueryData(['instances', instance.id], ctx.previousOne)
+      }
+      setMessage(err instanceof Error ? err.message : String(err))
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['instances'] })
+    },
+  })
+
   const duplicateMutation = useMutation({
     mutationFn: (id: string) => fledgeApi.instances.duplicate(id),
     onSuccess: async () => {
@@ -317,48 +369,23 @@ export default function LibraryDetailPage() {
   })
 
   const contentCompatMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (plan: CompatPlan) => {
       if (!instance || !pendingContentTarget) throw new Error('no target')
       if (isInstanceContentOpsLocked(useLaunchStore.getState().stateFor(instance.id))) {
         throw new Error('content.error.instancePreparing')
       }
-      const gameVersion = pendingContentTarget.minecraftVersion
-      const loaders = loaderToContentFilters(pendingContentTarget.loader)
-      const installed = await fledgeApi.content.listInstalled(instance.id)
-      const toInstall: InstalledContent[] = []
-      for (const item of installed) {
-        if (item.provider === 'local' || item.projectId.startsWith('pack:')) continue
-        const useLoaders = item.category === 'mod' || item.category === 'modpack'
-        const versions = await fledgeApi.content.listVersions({
-          projectId: item.projectId,
-          gameVersion,
-          loaders: useLoaders ? loaders : [],
-        })
-        const compatible = pickPreferredContentVersion(versions)
-        if (!compatible || compatible.id === item.versionId) continue
-        toInstall.push({ ...item, versionId: compatible.id })
-      }
-      // enqueue も制限（実 DL / 配置はバックエンド枠）
-      const results = await mapWithConcurrency(toInstall, 2, (item) => {
-        const useLoaders = item.category === 'mod' || item.category === 'modpack'
-        return fledgeApi.content.install({
-          instanceId: instance.id,
-          provider: item.provider,
-          projectId: item.projectId,
-          category: item.category,
-          versionId: item.versionId,
-          gameVersion,
-          loaders: useLoaders ? loaders : [],
-        })
-      })
-      if (results.some((r) => r.status === 'rejected')) {
-        throw new Error('Some content updates failed to queue')
-      }
+      await applyCompatPlan(
+        instance.id,
+        pendingContentTarget.minecraftVersion,
+        pendingContentTarget.loader,
+        plan,
+      )
     },
     onSuccess: async () => {
       setContentCompatOpen(false)
       setPendingContentTarget(null)
       setEditingInstanceId(null)
+      setMessage(t('instances.versionChange.contentUpdated'))
       await queryClient.invalidateQueries({ queryKey: ['content-installed', instanceId] })
     },
     onError: (err) => {
@@ -368,7 +395,10 @@ export default function LibraryDetailPage() {
   })
 
   const iconMutation = useMutation({
-    mutationFn: async (next: { preset: InstanceIconPreset; image: InstanceIconFilePick | null }) => {
+    mutationFn: async (next: {
+      preset: InstanceIconPreset
+      image: InstanceIconFilePick | null
+    }) => {
       if (!instance) throw new Error('no instance')
       if (next.image) {
         return fledgeApi.instances.update(instance.id, {
@@ -450,13 +480,14 @@ export default function LibraryDetailPage() {
 
   useLayoutEffect(() => {
     if (!headerMenuOpen || !headerMenuRef.current) return
-    const rect = headerMenuRef.current.getBoundingClientRect()
+    const rect = getLocalRect(headerMenuRef.current)
+    const viewport = getLocalViewport()
     const pad = 8
     const menuWidth = headerMenuPanelRef.current?.offsetWidth ?? 176
     const menuHeight = headerMenuPanelRef.current?.offsetHeight ?? 96
     setHeaderMenuPos({
-      x: Math.max(pad, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - pad)),
-      y: Math.max(pad, Math.min(rect.bottom + 4, window.innerHeight - menuHeight - pad)),
+      x: Math.max(pad, Math.min(rect.right - menuWidth, viewport.width - menuWidth - pad)),
+      y: Math.max(pad, Math.min(rect.bottom + 4, viewport.height - menuHeight - pad)),
     })
   }, [headerMenuOpen])
 
@@ -487,7 +518,7 @@ export default function LibraryDetailPage() {
   if (instanceQuery.isError) {
     return (
       <div className="mx-auto max-w-3xl space-y-4">
-        <h2 className="text-lg font-semibold">{t('common.loadErrorTitle')}</h2>
+        <h2 className="text-lg font-medium">{t('common.loadErrorTitle')}</h2>
         <p className="text-[var(--color-text-muted)]">{t('common.loadErrorBody')}</p>
         <Button type="button" onClick={() => void instanceQuery.refetch()}>
           {t('common.retry')}
@@ -548,59 +579,56 @@ export default function LibraryDetailPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
-      <header className="shrink-0 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-3">
-        <div className="flex min-h-[3.5rem] items-center gap-3">
-          <Button
-            variant="ghost"
-            className="size-11 shrink-0 rounded-full p-0"
-            aria-label={t('library.backToList')}
-            onClick={() => navigate('/')}
-          >
-            <IconArrowLeft size={22} stroke={1.75} />
-          </Button>
-          <button
-            type="button"
-            className="shrink-0 rounded-[var(--radius-md)] outline-none ring-[var(--color-accent)] transition hover:ring-2 focus-visible:ring-2"
-            aria-label={t('instances.iconCustomize')}
-            onClick={() => void openHeaderIconEditor()}
-          >
-            <InstanceIcon
-              instance={instance}
-              preset={settingsOpen ? draft.iconPreset : undefined}
-              size="md"
-            />
-          </button>
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-base font-semibold leading-snug text-[var(--color-text)]">
-              {instance.name}
-            </h1>
-            <p className="mt-0.5 truncate text-xs leading-snug text-[var(--color-text-muted)]">
-              {instance.minecraftVersion} · {formatLoaderLabel(instance.loader, t)}
-              {' · '}
-              {formatLastPlayed(instance.lastPlayedAt, t)}
-            </p>
-          </div>
+      {/* 高さは --detail-header-h（窓幅に少し追従）。フェード帯は高さの 1.2 倍で縦横比を保つ */}
+      <header
+        className="relative shrink-0 overflow-hidden rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)]"
+        style={{
+          height: 'var(--detail-header-h)',
+          paddingInline: 'var(--detail-header-px)',
+        }}
+      >
+        <div
+          className="relative flex h-full items-center"
+          style={{ gap: 'var(--detail-header-gap)' }}
+        >
+          <InstanceHeaderIdentity
+            instance={instance}
+            preset={settingsOpen ? draft.iconPreset : undefined}
+            name={instance.name}
+            meta={`${instance.minecraftVersion} · ${formatLoaderLabel(instance.loader, t)} · ${formatLastPlayed(instance.lastPlayedAt, t)}`}
+            backLabel={t('library.backToList')}
+            onBack={() => navigate('/')}
+            editIconLabel={t('instances.iconCustomize')}
+            onEditIcon={() => void openHeaderIconEditor()}
+            editNameLabel={t('instances.editName')}
+            onRename={(name) => renameMutation.mutate(name)}
+            renameDisabled={renameMutation.isPending}
+          />
           <div className="flex shrink-0 items-center gap-1.5">
-            <InstanceLaunchButton instanceId={instance.id} showProgress={false} size="header" />
+            <InstanceHeaderLaunchButton instance={instance} />
             <Button
               variant="ghost"
-              className="size-11 shrink-0 rounded-full p-0"
+              className="shrink-0 rounded-full p-0"
+              style={{
+                width: 'var(--detail-header-control)',
+                height: 'var(--detail-header-control)',
+              }}
               aria-label={t('library.tab.settings')}
               onClick={() => {
                 setHeaderMenuOpen(false)
                 setEditingInstanceId(instance.id)
               }}
             >
-              <IconSettings
-                size={32}
-                stroke={1.5}
-                className="text-[var(--color-nav-settings)]"
-              />
+              <IconSettings size={32} stroke={1.5} className="text-[var(--color-nav-settings)]" />
             </Button>
             <button
               ref={headerMenuRef}
               type="button"
-              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full p-0 text-[var(--color-text-muted)] transition hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]"
+              className="inline-flex shrink-0 items-center justify-center rounded-full p-0 text-[var(--color-text-muted)] transition hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]"
+              style={{
+                width: 'var(--detail-header-control)',
+                height: 'var(--detail-header-control)',
+              }}
               aria-label={t('library.instanceMenu')}
               aria-expanded={headerMenuOpen}
               aria-haspopup="menu"
@@ -694,94 +722,96 @@ export default function LibraryDetailPage() {
             : 'overflow-auto',
         ].join(' ')}
       >
-      {tab === 'content' ? (
-        <Suspense
-          fallback={<p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>}
-        >
-          <RouteErrorBoundary
-            key={instance.id}
-            title={t('content.panelErrorTitle')}
-            description={t('content.panelErrorBody')}
-            retryLabel={t('common.retry')}
+        {tab === 'content' ? (
+          <Suspense
+            fallback={
+              <p className="text-sm text-[var(--color-text-muted)]">{t('common.loading')}</p>
+            }
           >
-            <div className="h-full min-h-0">
-              <ContentTab instance={instance} />
+            <RouteErrorBoundary
+              key={instance.id}
+              title={t('content.panelErrorTitle')}
+              description={t('content.panelErrorBody')}
+              retryLabel={t('common.retry')}
+            >
+              <div className="h-full min-h-0">
+                <ContentTab instance={instance} />
+              </div>
+            </RouteErrorBoundary>
+          </Suspense>
+        ) : null}
+
+        {tab === 'screenshots' ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ScreenshotsTab instanceId={instance.id} />
+          </div>
+        ) : null}
+
+        {tab === 'files' ? (
+          <div className="overflow-x-clip px-3">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3 xl:grid-cols-4">
+              <FolderButton
+                label={t('instances.openFolder')}
+                Icon={IconFolderOpen}
+                accentVar="--color-menu-files"
+                onClick={() => void fledgeApi.instances.openFolder(instance.id)}
+              />
+              {instance.loader !== 'vanilla' ? (
+                <FolderButton
+                  label={t('instances.openMods')}
+                  Icon={IconPuzzle}
+                  accentVar="--color-category-mod"
+                  onClick={() => openSub('mods')}
+                />
+              ) : null}
+              <FolderButton
+                label={t('instances.openResourcepacks')}
+                Icon={IconPalette}
+                accentVar="--color-category-resourcepack"
+                onClick={() => openSub('resourcepacks')}
+              />
+              {instance.loader !== 'vanilla' ? (
+                <FolderButton
+                  label={t('instances.openShaderpacks')}
+                  Icon={IconSparkles}
+                  accentVar="--color-category-shader"
+                  onClick={() => openSub('shaderpacks')}
+                />
+              ) : null}
+              <FolderButton
+                label={t('instances.openSaves')}
+                Icon={IconWorld}
+                accentVar="--color-menu-world"
+                onClick={() => openSub('saves')}
+              />
+              <FolderButton
+                label={t('instances.openLogs')}
+                Icon={IconFolder}
+                accentVar="--color-menu-logs"
+                onClick={() => openSub('logs')}
+              />
+              <FolderButton
+                label={t('instances.openScreenshots')}
+                Icon={IconPhoto}
+                accentVar="--color-menu-screenshots"
+                onClick={() => openSub('screenshots')}
+              />
             </div>
-          </RouteErrorBoundary>
-        </Suspense>
-      ) : null}
+          </div>
+        ) : null}
 
-      {tab === 'screenshots' ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <ScreenshotsTab instanceId={instance.id} />
-        </div>
-      ) : null}
-
-      {tab === 'files' ? (
-        <div className="overflow-x-clip px-3">
-          <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-3 xl:grid-cols-4">
-            <FolderButton
-              label={t('instances.openFolder')}
-              Icon={IconFolderOpen}
-              accentVar="--color-menu-files"
-              onClick={() => void fledgeApi.instances.openFolder(instance.id)}
-            />
-            {instance.loader !== 'vanilla' ? (
-              <FolderButton
-                label={t('instances.openMods')}
-                Icon={IconPuzzle}
-                accentVar="--color-category-mod"
-                onClick={() => openSub('mods')}
-              />
-            ) : null}
-            <FolderButton
-              label={t('instances.openResourcepacks')}
-              Icon={IconPalette}
-              accentVar="--color-category-resourcepack"
-              onClick={() => openSub('resourcepacks')}
-            />
-            {instance.loader !== 'vanilla' ? (
-              <FolderButton
-                label={t('instances.openShaderpacks')}
-                Icon={IconSparkles}
-                accentVar="--color-category-shader"
-                onClick={() => openSub('shaderpacks')}
-              />
-            ) : null}
-            <FolderButton
-              label={t('instances.openSaves')}
-              Icon={IconWorld}
-              accentVar="--color-menu-world"
-              onClick={() => openSub('saves')}
-            />
-            <FolderButton
-              label={t('instances.openLogs')}
-              Icon={IconFolder}
-              accentVar="--color-menu-logs"
-              onClick={() => openSub('logs')}
-            />
-            <FolderButton
-              label={t('instances.openScreenshots')}
-              Icon={IconPhoto}
-              accentVar="--color-menu-screenshots"
-              onClick={() => openSub('screenshots')}
+        {tab === 'logs' ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <InstanceLogConsole
+              instanceId={instanceId}
+              files={logsQuery.data ?? []}
+              onOpenFolder={() => openSub('logs')}
+              onRefreshList={() => {
+                void logsQuery.refetch()
+              }}
             />
           </div>
-        </div>
-      ) : null}
-
-      {tab === 'logs' ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <InstanceLogConsole
-            instanceId={instanceId}
-            files={logsQuery.data ?? []}
-            onOpenFolder={() => openSub('logs')}
-            onRefreshList={() => {
-              void logsQuery.refetch()
-            }}
-          />
-        </div>
-      ) : null}
+        ) : null}
       </div>
 
       <Dialog
@@ -839,11 +869,15 @@ export default function LibraryDetailPage() {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1 space-y-2">
                 <div>
-                  <div className="text-xs text-[var(--color-text-muted)]">{t('instances.version')}</div>
+                  <div className="text-xs text-[var(--color-text-muted)]">
+                    {t('instances.version')}
+                  </div>
                   <div className="mt-0.5">{instance.minecraftVersion}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-[var(--color-text-muted)]">{t('instances.loader')}</div>
+                  <div className="text-xs text-[var(--color-text-muted)]">
+                    {t('instances.loader')}
+                  </div>
                   <div className="mt-0.5">
                     {formatLoaderLabel(instance.loader, t)}
                     {instance.loader !== 'vanilla' && instance.loaderVersion
@@ -943,32 +977,28 @@ export default function LibraryDetailPage() {
         onClose={() => setVersionEditOpen(false)}
         onApply={(next) => versionChangeMutation.mutate(next)}
       />
-      <ConfirmDialog
-        open={contentCompatOpen}
-        title={t('instances.versionChange.contentTitle')}
-        body={
-          contentOpsLocked
-            ? t('content.opsLockedPreparing')
-            : t('instances.versionChange.contentBody', {
-                game: pendingContentTarget?.minecraftVersion ?? instance.minecraftVersion,
-                loader: formatLoaderLabel(pendingContentTarget?.loader ?? instance.loader, t),
-              })
-        }
-        confirmLabel={t('instances.versionChange.updateContent')}
-        cancelLabel={t('instances.versionChange.keepContent')}
-        confirmVariant="primary"
-        pending={contentCompatMutation.isPending}
-        onCancel={() => {
-          if (contentCompatMutation.isPending) return
-          setContentCompatOpen(false)
-          setPendingContentTarget(null)
-          setEditingInstanceId(null)
-        }}
-        onConfirm={() => {
-          if (contentOpsLocked) return
-          contentCompatMutation.mutate()
-        }}
-      />
+      {pendingContentTarget ? (
+        <VersionContentCompatDialog
+          open={contentCompatOpen}
+          instanceId={instance.id}
+          minecraftVersion={pendingContentTarget.minecraftVersion}
+          loader={pendingContentTarget.loader}
+          loaderLabel={formatLoaderLabel(pendingContentTarget.loader, t)}
+          opsLocked={contentOpsLocked}
+          pending={contentCompatMutation.isPending}
+          onClose={() => {
+            if (contentCompatMutation.isPending) return
+            setContentCompatOpen(false)
+            setPendingContentTarget(null)
+            setEditingInstanceId(null)
+            setMessage(t('instances.versionChange.savedKeepContent'))
+          }}
+          onApply={(plan) => {
+            if (contentOpsLocked) return
+            contentCompatMutation.mutate(plan)
+          }}
+        />
+      ) : null}
     </div>
   )
 }

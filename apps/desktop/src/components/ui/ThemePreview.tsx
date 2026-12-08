@@ -77,7 +77,11 @@ export function ThemePreviewDialog({ open, onClose, preview }: DialogProps) {
       contentClassName="!p-3"
       footer={
         preview.kind === 'tone-image' ? (
-          <div className="flex w-full flex-wrap items-center justify-center gap-2" role="group" aria-label={t('settings.theme.previewTone')}>
+          <div
+            className="flex w-full flex-wrap items-center justify-center gap-2"
+            role="group"
+            aria-label={t('settings.theme.previewTone')}
+          >
             <Button
               type="button"
               variant={tone === 'light' ? 'primary' : 'secondary'}
@@ -104,12 +108,12 @@ export function ThemePreviewDialog({ open, onClose, preview }: DialogProps) {
             key={imageSrc}
             src={imageSrc}
             alt=""
-            className="mx-auto max-h-[min(70vh,36rem)] w-full object-contain"
+            className="mx-auto max-h-[min(calc(70*var(--ui-vh)),36rem)] w-full object-contain"
             draggable={false}
           />
         ) : preview.kind === 'swatch' ? (
           <div
-            className="mx-auto aspect-[16/10] max-h-[min(70vh,36rem)] w-full"
+            className="mx-auto aspect-[16/10] max-h-[min(calc(70*var(--ui-vh)),36rem)] w-full"
             style={{ background: preview.background }}
             aria-hidden
           />

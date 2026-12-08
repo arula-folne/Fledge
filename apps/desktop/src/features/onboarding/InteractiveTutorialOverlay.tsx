@@ -9,7 +9,11 @@ import {
   type CSSProperties,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from '../../components/layout/fledgeUiScaleRoot'
+import {
+  getFledgeUiScaleRoot,
+  getLocalRect,
+  type LocalRect,
+} from '../../components/layout/fledgeUiScaleRoot'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { fledgeApi } from '../../api/fledgeApi'
@@ -37,13 +41,13 @@ type Props = {
 }
 
 function useSpotlightRect(targetId: string, refreshKey: string) {
-  const [rect, setRect] = useState<DOMRect | null>(null)
+  const [rect, setRect] = useState<LocalRect | null>(null)
   const [missing, setMissing] = useState(false)
 
   const measure = useCallback(() => {
     const el = document.querySelector(`[data-fledge-tutorial="${targetId}"]`)
     if (!el) return false
-    setRect(el.getBoundingClientRect())
+    setRect(getLocalRect(el))
     setMissing(false)
     return true
   }, [targetId])
@@ -108,7 +112,7 @@ export function InteractiveTutorialOverlay({ persistOnComplete, onDone }: Props)
   const [sceneVisible, setSceneVisible] = useState(true)
   const fadeTimerRef = useRef<number | null>(null)
 
-  const ctx = useMemo(() => ({} as const), [])
+  const ctx = useMemo(() => ({}) as const, [])
   const liveStep = INTERACTIVE_TUTORIAL_STEPS[stepIndex]
   const step = INTERACTIVE_TUTORIAL_STEPS[displayStepIndex]
   const route = liveStep ? tutorialStepRoute(liveStep, ctx) : '/'
@@ -241,7 +245,7 @@ export function InteractiveTutorialOverlay({ persistOnComplete, onDone }: Props)
       >
         <div
           className={[
-            'pointer-events-auto absolute flex w-full max-h-[min(50vh,22rem)] flex-col overflow-hidden',
+            'pointer-events-auto absolute flex w-full max-h-[min(calc(50*var(--ui-vh)),22rem)] flex-col overflow-hidden',
             'rounded-[1.25rem] border border-white/18',
             'bg-[color-mix(in_srgb,var(--color-surface)_55%,transparent)]',
             'shadow-[0_12px_40px_rgba(0,0,0,0.28)]',
@@ -251,7 +255,7 @@ export function InteractiveTutorialOverlay({ persistOnComplete, onDone }: Props)
           style={{
             left: CARD_LEFT,
             bottom: CARD_BOTTOM,
-            width: `min(${CARD_MAX_WIDTH}px, calc(100vw - ${CARD_LEFT * 2}px))`,
+            width: `min(${CARD_MAX_WIDTH}px, calc(100% - ${CARD_LEFT * 2}px))`,
           }}
         >
           <div className="shrink-0 px-5 pb-2 pt-4">
@@ -263,7 +267,7 @@ export function InteractiveTutorialOverlay({ persistOnComplete, onDone }: Props)
             </p>
             <h2
               id="fledge-tutorial-title"
-              className="mt-1.5 text-[1.05rem] font-semibold leading-snug text-[var(--color-text)]"
+              className="mt-1.5 text-[1.05rem] font-medium leading-snug text-[var(--color-text)]"
             >
               {t(`onboarding.tutorial.${step.id}.title`)}
             </h2>

@@ -32,6 +32,7 @@ import {
 } from '../../styles/theme'
 import { getSeasonTheme } from '../../styles/themeSeasons'
 import i18n from '../../i18n'
+import { viewportToLocalPx } from './fledgeUiScaleRoot'
 import { TransferProgress } from './TransferProgress'
 import { UpdateAvailableBanner } from './UpdateAvailableBanner'
 import { AnimatedOutlet } from './AnimatedOutlet'
@@ -116,9 +117,12 @@ export function AppShell() {
   const navWheelAccRef = useRef(0)
   const prevActiveIdRef = useRef(activeId)
   const [iconAnimId, setIconAnimId] = useState<string | null>(null)
-  const [pill, setPill] = useState<{ top: number; left: number; width: number; height: number } | null>(
-    null,
-  )
+  const [pill, setPill] = useState<{
+    top: number
+    left: number
+    width: number
+    height: number
+  } | null>(null)
   const [pillReady, setPillReady] = useState(false)
 
   useEffect(() => {
@@ -130,8 +134,7 @@ export function AppShell() {
   const onNavWheel = useCallback(
     (event: ReactWheelEvent<HTMLElement>) => {
       if (NAV_ITEMS.length < 2) return
-      const delta =
-        Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
       if (delta === 0) return
 
       event.preventDefault()
@@ -199,11 +202,12 @@ export function AppShell() {
     }
     const navRect = nav.getBoundingClientRect()
     const rect = el.getBoundingClientRect()
+    // 見た目 px → zoom 配下のローカル px
     setPill({
-      top: rect.top - navRect.top + nav.scrollTop,
-      left: rect.left - navRect.left + nav.scrollLeft,
-      width: rect.width,
-      height: rect.height,
+      top: viewportToLocalPx(rect.top - navRect.top) + nav.scrollTop,
+      left: viewportToLocalPx(rect.left - navRect.left) + nav.scrollLeft,
+      width: viewportToLocalPx(rect.width),
+      height: viewportToLocalPx(rect.height),
     })
   }, [activeId])
 
@@ -243,8 +247,7 @@ export function AppShell() {
   const settings = settingsQuery.data
   const seasonId =
     settings?.themeFamily === 'season' && settings.seasonThemeId ? settings.seasonThemeId : null
-  const customId =
-    settings && isCustomThemeInUse(settings) ? settings.customThemeImageId : null
+  const customId = settings && isCustomThemeInUse(settings) ? settings.customThemeImageId : null
 
   const customImageQuery = useQuery({
     queryKey: ['theme', 'custom-image', customId],
@@ -274,10 +277,10 @@ export function AppShell() {
     atmosphereKey =
       atmosphereSrc && atmosphereOverlay ? `${seasonId}:${dark ? 'dark' : 'light'}` : null
   } else if (settings && customId && customImageQuery.data) {
-    const base = settings.themeColor ?? { r: 255, g: 255, b: 255 }
     atmosphereSrc = customImageQuery.data
-    atmosphereOverlay = customThemeOverlayClass(base)
-    atmosphereKey = `custom:${customId}:${base.r},${base.g},${base.b}`
+    // UI 色とは独立。色変更で壁紙キー／オーバーレイを張り替えない
+    atmosphereOverlay = customThemeOverlayClass()
+    atmosphereKey = `custom:${customId}`
   }
 
   return (
@@ -299,7 +302,9 @@ export function AppShell() {
           style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
         >
           <div
-            className={['mb-3 flex items-center', collapsed ? 'justify-center' : 'gap-0.5'].join(' ')}
+            className={['mb-3 flex items-center', collapsed ? 'justify-center' : 'gap-0.5'].join(
+              ' ',
+            )}
           >
             <button
               type="button"
@@ -313,7 +318,10 @@ export function AppShell() {
           </div>
           <nav
             ref={navRef}
-            className={['relative flex flex-col', collapsed ? 'items-center gap-1.5' : 'gap-1'].join(' ')}
+            className={[
+              'relative flex flex-col',
+              collapsed ? 'items-center gap-1.5' : 'gap-1',
+            ].join(' ')}
             onWheel={onNavWheel}
           >
             {pill ? (
@@ -395,13 +403,15 @@ export function AppShell() {
             style={{ WebkitAppRegion: 'drag' } as CSSProperties}
           >
             <div
-              className="min-w-0"
+              className="min-w-0 shrink-0"
               style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
             >
               <TransferProgress />
             </div>
+            {/* インストール中もドラッグしやすいよう、中央を広めのドラッグ領域にする */}
+            <div className="min-h-full min-w-8 flex-1" data-tauri-drag-region />
             <div
-              className="ml-auto flex min-w-0 shrink-0 items-center gap-6"
+              className="flex min-w-0 shrink-0 items-center gap-6"
               style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
             >
               <UpdateAvailableBanner />

@@ -1,4 +1,4 @@
-//! カスタムテーマ背景（ユーザー画像・最大5件。追加時は手動削除が必要）。
+//! カスタムテーマ背景（ユーザー画像・最大10件。追加時は手動削除が必要）。
 
 use crate::error::{CoreError, CoreResult};
 use crate::paths::PathLayout;
@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-pub const CUSTOM_THEME_HISTORY_MAX: usize = 5;
+pub const CUSTOM_THEME_HISTORY_MAX: usize = 10;
 
 const ALLOWED_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 

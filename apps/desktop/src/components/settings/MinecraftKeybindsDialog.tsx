@@ -8,7 +8,11 @@ import {
   MC_UNBOUND,
   type McKeybindCategory,
 } from '../../data/minecraftKeybinds'
-import { formatMcKeyCode, keyboardEventToMcKey, mouseButtonToMcKey } from '../../data/minecraftKeyCodes'
+import {
+  formatMcKeyCode,
+  keyboardEventToMcKey,
+  mouseButtonToMcKey,
+} from '../../data/minecraftKeyCodes'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
 
@@ -142,7 +146,7 @@ export function MinecraftKeybindsDialog({ open, value, onChange, onClose }: Prop
           const items = MC_KEYBINDS.filter((item) => item.category === category)
           return (
             <section key={category} className="space-y-2">
-              <h3 className="text-xs font-semibold tracking-wide text-[var(--color-text-muted)]">
+              <h3 className="text-xs font-medium tracking-wide text-[var(--color-text-muted)]">
                 {categoryLabel(category)}
               </h3>
               <div className="space-y-1">

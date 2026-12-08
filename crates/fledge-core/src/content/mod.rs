@@ -1,20 +1,26 @@
-//! Content install / media / mrpack — Modrinth + folne site catalog.
+//! Content install / media / mrpack — Modrinth + folne + CurseForge catalogs.
 
 pub(crate) mod api_http;
+mod curseforge;
 mod folne;
+mod library;
 mod modrinth;
 mod mrpack;
+
+pub use library::ContentLibrary;
 
 use crate::concurrency::{ConcurrencyGate, GateClass};
 use crate::download::{content_http_client, stream_download_to_file};
 use crate::error::{CoreError, CoreResult};
+use crate::fs_atomic::write_atomic;
 use crate::instances::{CreateDefaults, InstanceStore};
 use crate::progress::{EventBus, ProgressEvent};
 use crate::settings::SettingsStore;
 use crate::versions::VersionService;
 use futures_util::{stream, StreamExt};
+use curseforge::CurseForgeProvider;
 use folne::FolneProvider;
-use modrinth::{pick_modrinth_version, ModrinthProvider, ResolvedContentFile};
+use modrinth::{pick_modrinth_version, ModrinthProvider, ProjectListMeta, ResolvedContentFile};
 use mrpack::{
     client_files, loader_from_mrpack, loader_version_from_mrpack, minecraft_from_mrpack,
     pack_file_category, parse_mrpack_index, project_id_from_download_url, safe_instance_path,
@@ -30,6 +36,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -41,7 +48,8 @@ const INDEX_FILE: &str = "content-index.json";
 /// ダウンロード中の進捗通知間隔（UI / IPC 負荷を抑える）
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(400);
 /// 同時に進めるコンテンツ install パイプライン数（resolve + DL + 配置）
-const CONTENT_INSTALL_SLOTS: usize = 2;
+/// 通常のコンテンツ導入（閲覧画面）の同時ジョブ数
+const CONTENT_INSTALL_SLOTS: usize = 4;
 
 const EXPORT_EXCLUDED: &[&str] = &[".fledge"];
 
@@ -68,10 +76,13 @@ pub struct ContentService {
     versions: Arc<VersionService>,
     events: Arc<EventBus>,
     concurrency: Arc<ConcurrencyGate>,
+    /// Shared content blobs under `content-library/`.
+    library: ContentLibrary,
     /// ブラウズ優先: 同時 install（resolve〜配置）を制限する
     install_slots: Arc<Semaphore>,
     modrinth: ModrinthProvider,
     folne: FolneProvider,
+    curseforge: CurseForgeProvider,
     /// Per-instance index locks (coarse outer map, fine inner lock).
     index_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
@@ -83,16 +94,20 @@ impl ContentService {
         versions: Arc<VersionService>,
         events: Arc<EventBus>,
         concurrency: Arc<ConcurrencyGate>,
+        content_library_root: PathBuf,
     ) -> Self {
+        let _ = fs::create_dir_all(&content_library_root);
         Self {
             instances,
             settings,
             versions,
             events,
             concurrency,
+            library: ContentLibrary::new(content_library_root),
             install_slots: Arc::new(Semaphore::new(CONTENT_INSTALL_SLOTS)),
             modrinth: ModrinthProvider::new(),
             folne: FolneProvider::new(),
+            curseforge: CurseForgeProvider::new(),
             index_locks: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -104,20 +119,21 @@ impl ContentService {
             versions: Arc::clone(&self.versions),
             events: Arc::clone(&self.events),
             concurrency: Arc::clone(&self.concurrency),
+            library: self.library.clone(),
             install_slots: Arc::clone(&self.install_slots),
             modrinth: ModrinthProvider::new(),
             folne: FolneProvider::new(),
+            curseforge: CurseForgeProvider::new(),
             index_locks: Arc::clone(&self.index_locks),
         }
     }
 
     fn content_file_concurrency(&self) -> usize {
-        // 配置・展開と合わせて抑え、検索 UI の応答を優先する
+        // インスタンス作成・mrpack の並列 DL。interactive IO=1 に引きずられないよう fetch 基準
         self.concurrency
-            .max_interactive_io()
-            .max(1)
-            .min(self.concurrency.max_interactive_fetch())
-            .clamp(1, 2)
+            .max_interactive_fetch()
+            .max(4)
+            .clamp(4, 8)
     }
 
     async fn acquire_install_slot(&self) -> OwnedSemaphorePermit {
@@ -129,9 +145,22 @@ impl ContentService {
     }
 
     pub fn list_providers(&self) -> Value {
+        let cf_ok = curseforge::is_available();
+        let mut curseforge = json!({
+          "id": "curseforge",
+          "name": "CurseForge",
+          "available": cf_ok
+        });
+        if !cf_ok {
+            curseforge.as_object_mut().unwrap().insert(
+                "unavailableReasonKey".into(),
+                json!("content.provider.curseforgeNeedsKey"),
+            );
+        }
         json!([
           { "id": "modrinth", "name": "Modrinth", "available": true },
-          { "id": "folne", "name": "folne", "available": true }
+          { "id": "folne", "name": "folne", "available": true },
+          curseforge
         ])
     }
 
@@ -146,11 +175,119 @@ impl ContentService {
         self.modrinth.list_category_tags().await
     }
 
+    pub async fn list_loader_tags(&self) -> CoreResult<Value> {
+        self.modrinth.list_loader_tags().await
+    }
+
     pub async fn search(&self, query: &Value) -> CoreResult<Value> {
         match Self::provider_id(query) {
+            "all" => self.search_all_providers(query).await,
             "folne" => self.folne.search(query).await,
+            "curseforge" => self.curseforge.search(query).await,
             _ => self.modrinth.search(query).await,
         }
+    }
+
+    /// 配布元横断検索。ローダー絞り込みは無視し、各公式 API の結果をマージする。
+    async fn search_all_providers(&self, query: &Value) -> CoreResult<Value> {
+        let limit = query
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(20)
+            .clamp(1, 50);
+        let offset = query.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+        let sort = query
+            .get("sort")
+            .and_then(|v| v.as_str())
+            .unwrap_or("relevance");
+
+        let mut base = query.clone();
+        if let Some(obj) = base.as_object_mut() {
+            // All: ローダー不問
+            obj.insert("loaders".into(), json!([]));
+            obj.insert("limit".into(), json!(limit));
+            obj.insert("offset".into(), json!(offset));
+        }
+
+        let mut q_mr = base.clone();
+        if let Some(obj) = q_mr.as_object_mut() {
+            obj.insert("provider".into(), json!("modrinth"));
+        }
+        let mut q_cf = base.clone();
+        if let Some(obj) = q_cf.as_object_mut() {
+            obj.insert("provider".into(), json!("curseforge"));
+        }
+        let mut q_fo = base.clone();
+        if let Some(obj) = q_fo.as_object_mut() {
+            obj.insert("provider".into(), json!("folne"));
+        }
+
+        let cf_enabled = curseforge::is_available();
+        let category = query
+            .get("category")
+            .and_then(|v| v.as_str())
+            .unwrap_or("mod");
+        // folne は現状 mod のみ
+        let folne_ok = category == "mod";
+
+        let mr_fut = self.modrinth.search(&q_mr);
+        let cf_fut = async {
+            if cf_enabled {
+                self.curseforge.search(&q_cf).await
+            } else {
+                Ok(json!({ "hits": [], "total": 0u64, "offset": offset, "limit": limit }))
+            }
+        };
+        let fo_fut = async {
+            if folne_ok {
+                self.folne.search(&q_fo).await
+            } else {
+                Ok(json!({ "hits": [], "total": 0u64, "offset": offset, "limit": limit }))
+            }
+        };
+
+        let (mr, cf, fo) = tokio::join!(mr_fut, cf_fut, fo_fut);
+        let mut total = 0u64;
+        let mut hits: Vec<Value> = Vec::new();
+        for result in [mr, cf, fo] {
+            match result {
+                Ok(page) => {
+                    total = total.saturating_add(
+                        page.get("total").and_then(|v| v.as_u64()).unwrap_or(0),
+                    );
+                    if let Some(arr) = page.get("hits").and_then(|v| v.as_array()) {
+                        hits.extend(arr.iter().cloned());
+                    }
+                }
+                Err(err) => {
+                    // 片方失敗でも他を返す（ログのみ）
+                    tracing::warn!("content search_all partial failure: {err}");
+                }
+            }
+        }
+
+        hits.sort_by(|a, b| {
+            let key = |v: &Value| -> (u64, u64) {
+                let downloads = v.get("downloads").and_then(|x| x.as_u64()).unwrap_or(0);
+                let follows = v.get("follows").and_then(|x| x.as_u64()).unwrap_or(0);
+                match sort {
+                    "follows" => (follows, downloads),
+                    _ => (downloads, follows),
+                }
+            };
+            key(b).cmp(&key(a))
+        });
+        // 同一ページ内で上限まで（各 API から limit 件ずつ取っているので多め）
+        if hits.len() > limit as usize {
+            hits.truncate(limit as usize);
+        }
+
+        Ok(json!({
+          "hits": hits,
+          "total": total,
+          "offset": offset,
+          "limit": limit
+        }))
     }
 
     pub async fn get_project(&self, project_id: &str) -> CoreResult<Value> {
@@ -164,6 +301,7 @@ impl ContentService {
         }
         match provider {
             "folne" => self.folne.get_project(id).await,
+            "curseforge" => self.curseforge.get_project(id).await,
             _ => self.modrinth.get_project(id).await,
         }
     }
@@ -181,6 +319,11 @@ impl ContentService {
         let loaders = string_array(input.get("loaders"));
         let versions = match Self::provider_id(input) {
             "folne" => self.folne.list_versions(id, game_version, &loaders).await?,
+            "curseforge" => {
+                self.curseforge
+                    .list_versions(id, game_version, &loaders)
+                    .await?
+            }
             _ => {
                 self.modrinth
                     .list_versions(id, game_version, &loaders)
@@ -200,20 +343,31 @@ impl ContentService {
             .items
             .iter()
             .filter(|i| {
-                i.get("projectMetadataResolved")
+                let pid = i
+                    .get("projectId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if pid.is_empty() || pid.starts_with("pack:") {
+                    return false;
+                }
+                let provider = i.get("provider").and_then(|v| v.as_str()).unwrap_or("modrinth");
+                if provider != "modrinth" {
+                    return false;
+                }
+                let meta_done = i
+                    .get("projectMetadataResolved")
                     .and_then(|v| v.as_bool())
-                    != Some(true)
-                    && !i
-                        .get("projectId")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .starts_with("pack:")
+                    == Some(true);
+                let missing_env = i.get("env").is_none();
+                !meta_done || missing_env
             })
             .filter_map(|i| {
                 i.get("projectId")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string())
             })
+            .collect::<HashSet<_>>()
+            .into_iter()
             .collect();
         if !unresolved.is_empty() {
             if let Ok(metadata) = self.modrinth.get_project_metadata(&unresolved).await {
@@ -222,24 +376,35 @@ impl ContentService {
                 let mut current = self.read_index(instance_id)?;
                 let mut changed = false;
                 for item in &mut current.items {
-                    if item
-                        .get("projectMetadataResolved")
-                        .and_then(|v| v.as_bool())
-                        == Some(true)
-                    {
-                        continue;
-                    }
                     let pid = item
                         .get("projectId")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    if let Some((slug, name, icon)) = metadata.get(pid) {
-                        let obj = item.as_object_mut().unwrap();
-                        obj.insert("slug".into(), json!(slug));
-                        obj.insert("name".into(), json!(name));
-                        obj.insert("iconUrl".into(), json!(icon));
+                    let slug = item.get("slug").and_then(|v| v.as_str()).unwrap_or("");
+                    let Some(meta) = metadata
+                        .get(pid)
+                        .or_else(|| if slug.is_empty() { None } else { metadata.get(slug) })
+                    else {
+                        continue;
+                    };
+                    let obj = item.as_object_mut().unwrap();
+                    let meta_done = obj
+                        .get("projectMetadataResolved")
+                        .and_then(|v| v.as_bool())
+                        == Some(true);
+                    if !meta_done {
+                        obj.insert("slug".into(), json!(meta.slug));
+                        obj.insert("name".into(), json!(meta.name));
+                        obj.insert("iconUrl".into(), json!(meta.icon_url));
                         obj.insert("projectMetadataResolved".into(), json!(true));
                         changed = true;
+                    }
+                    // Modrinth の client_side / server_side を Fledge 用 env バッジに載せる
+                    if let Some(env) = &meta.env {
+                        if obj.get("env") != Some(env) {
+                            obj.insert("env".into(), env.clone());
+                            changed = true;
+                        }
                     }
                 }
                 if changed {
@@ -421,6 +586,18 @@ impl ContentService {
                     .await
                     .map(|file| vec![file])
             }
+            "curseforge" => {
+                self.curseforge
+                    .resolve_install(
+                        project_id,
+                        category,
+                        version_id,
+                        game_version,
+                        loaders,
+                    )
+                    .await
+                    .map(|file| vec![file])
+            }
             _ => {
                 self.modrinth
                     .resolve_install_set(
@@ -446,10 +623,10 @@ impl ContentService {
                     project_id,
                     false,
                 );
-                return Err(CoreError::msg(if provider == "folne" {
-                    "Compatible version not found on folne"
-                } else {
-                    "Compatible version not found on Modrinth"
+                return Err(CoreError::msg(match provider {
+                    "folne" => "Compatible version not found on folne",
+                    "curseforge" => "Compatible version not found on CurseForge",
+                    _ => "Compatible version not found on Modrinth",
                 }));
             }
             Err(err) => {
@@ -678,8 +855,9 @@ impl ContentService {
             &category,
             &file_name,
             entry.clone(),
-            &staging,
+            Some(&staging),
             &dest_path,
+            entry.get("sha1").and_then(|v| v.as_str()),
         )?;
         Ok(entry)
     }
@@ -704,12 +882,22 @@ impl ContentService {
                 "folne では Modpack からのインスタンス作成に未対応です",
             ));
         }
+        if provider == "curseforge" && category == "modpack" {
+            return Err(CoreError::msg(
+                "CurseForge Modpack からのインスタンス作成はまだ未対応です",
+            ));
+        }
         let game_version = req.get("gameVersion").and_then(|v| v.as_str());
         let loaders = string_array(req.get("loaders"));
         let page = self.get_project_from(project_id, provider).await?;
         let mut versions = match provider {
             "folne" => {
                 self.folne
+                    .list_versions(project_id, game_version, &loaders)
+                    .await?
+            }
+            "curseforge" => {
+                self.curseforge
                     .list_versions(project_id, game_version, &loaders)
                     .await?
             }
@@ -728,6 +916,7 @@ impl ContentService {
         if version.is_none() && version_id.is_some() {
             versions = match provider {
                 "folne" => self.folne.list_versions(project_id, None, &[]).await?,
+                "curseforge" => self.curseforge.list_versions(project_id, None, &[]).await?,
                 _ => self.modrinth.list_versions(project_id, None, &[]).await?,
             };
             version = versions
@@ -736,10 +925,10 @@ impl ContentService {
                 .cloned();
         }
         let version = version.ok_or_else(|| {
-            CoreError::msg(if provider == "folne" {
-                "Compatible version not found on folne"
-            } else {
-                "Compatible version not found on Modrinth"
+            CoreError::msg(match provider {
+                "folne" => "Compatible version not found on folne",
+                "curseforge" => "Compatible version not found on CurseForge",
+                _ => "Compatible version not found on Modrinth",
             })
         })?;
         let project = page
@@ -813,6 +1002,7 @@ impl ContentService {
           "gameVersion": minecraft_version,
           "loaders": if category == "mod" { loader_to_filters(&loader) } else { vec![] }
         });
+        // install は受付だけして即返す（DL は内部で裏実行）。受付失敗時は空のインスタンスを残さない
         match self.install(&install_req).await {
             Ok(_) => {
                 self.finish_instance_create_progress(&profile_id, true);
@@ -1036,6 +1226,13 @@ impl ContentService {
         let loaders_bg = loader_to_filters(&loader);
 
         tokio::spawn(async move {
+            // ファイルごとの進捗は出さず、作成ジョブ 1 本にまとめて UI を軽く保つ
+            let done = Arc::new(AtomicUsize::new(0));
+            let total_files = file_count.max(1);
+            // 末尾 1 枠は不足依存の補完用（進捗が戻らないように）
+            let progress_total = (total_files + 1) as f64;
+            bg.emit_instance_create_progress(&profile_id_bg, 0.0, progress_total, "active");
+
             let results = stream::iter(pack_files.into_iter().map(|file| {
                 let bg = bg.clone_service();
                 let profile_id_bg = profile_id_bg.clone();
@@ -1045,18 +1242,29 @@ impl ContentService {
                 let version_number_owned = version_number_owned.clone();
                 let icon_url_owned = icon_url_owned.clone();
                 let metadata = Arc::clone(&metadata);
+                let done = Arc::clone(&done);
                 async move {
-                    bg.install_mrpack_file(
+                    let result = bg
+                        .install_mrpack_file(
+                            &profile_id_bg,
+                            &instance_dir_bg,
+                            &file,
+                            &pack_name_owned,
+                            &version_id_owned,
+                            &version_number_owned,
+                            icon_url_owned.as_deref(),
+                            &metadata,
+                            true,
+                        )
+                        .await;
+                    let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    bg.emit_instance_create_progress(
                         &profile_id_bg,
-                        &instance_dir_bg,
-                        &file,
-                        &pack_name_owned,
-                        &version_id_owned,
-                        &version_number_owned,
-                        icon_url_owned.as_deref(),
-                        &metadata,
-                    )
-                    .await
+                        n as f64,
+                        progress_total,
+                        "active",
+                    );
+                    result
                 }
             }))
             .buffer_unordered(concurrency)
@@ -1087,10 +1295,13 @@ impl ContentService {
                         "mrpack {pack_name_owned}: installing {} missing required dep(s)",
                         extras.len()
                     );
+                    let dep_total = extras.len();
+                    let dep_done = Arc::new(AtomicUsize::new(0));
                     let dep_results = stream::iter(extras.into_iter().map(|resolved| {
                         let bg = bg.clone_service();
                         let profile_id_bg = profile_id_bg.clone();
                         let instance_dir_bg = instance_dir_bg.clone();
+                        let dep_done = Arc::clone(&dep_done);
                         async move {
                             let dir = instance_dir_bg.join(category_dir(&resolved.category));
                             let _ = tokio::task::spawn_blocking({
@@ -1098,8 +1309,22 @@ impl ContentService {
                                 move || fs::create_dir_all(dir)
                             })
                             .await;
-                            bg.download_and_finalize(&profile_id_bg, &instance_dir_bg, &resolved)
-                                .await
+                            let result = bg
+                                .download_and_finalize_opts(
+                                    &profile_id_bg,
+                                    &instance_dir_bg,
+                                    &resolved,
+                                    true,
+                                )
+                                .await;
+                            let n = dep_done.fetch_add(1, Ordering::Relaxed) + 1;
+                            bg.emit_instance_create_progress(
+                                &profile_id_bg,
+                                total_files as f64 + n as f64 / dep_total.max(1) as f64,
+                                progress_total,
+                                "active",
+                            );
+                            result
                         }
                     }))
                     .buffer_unordered(concurrency)
@@ -1148,7 +1373,8 @@ impl ContentService {
         version_id: &str,
         version_number: &str,
         icon_url: Option<&str>,
-        metadata: &HashMap<String, (String, String, Option<String>)>,
+        metadata: &HashMap<String, ProjectListMeta>,
+        quiet: bool,
     ) -> CoreResult<()> {
         let rel = file.path.replace('\\', "/");
         let dest = safe_instance_path(instance_dir, &rel)
@@ -1183,52 +1409,61 @@ impl ContentService {
                 sha1: file.hashes_sha1.clone(),
                 sha512: file.hashes_sha512.clone(),
                 size: file.file_size,
+                env: file.env.clone(),
             },
             false,
         );
-        if let Some(env) = &file.env {
-            entry
-                .as_object_mut()
-                .unwrap()
-                .insert("env".into(), env.clone());
-        }
 
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        let staging = dest.with_extension(format!("download-{}", Uuid::new_v4()));
         let session_id = format!("content-{instance_id}-{project_id}");
-        if let Err(err) = self
-            .download_to_file_ua(
-                download_url,
-                &staging,
-                file.hashes_sha1.as_deref(),
-                &session_id,
-                pack_name,
-                &file_name,
-                instance_id,
-                &project_id,
-            )
-            .await
-        {
+        let library_hit = file
+            .hashes_sha1
+            .as_deref()
+            .is_some_and(|sha1| self.library.has(sha1));
+        let staging = if library_hit {
+            None
+        } else {
+            let staging = dest.with_extension(format!("download-{}", Uuid::new_v4()));
+            if let Err(err) = self
+                .download_to_file_ua(
+                    download_url,
+                    &staging,
+                    file.hashes_sha1.as_deref(),
+                    &session_id,
+                    pack_name,
+                    &file_name,
+                    instance_id,
+                    &project_id,
+                    quiet,
+                )
+                .await
+            {
+                if !quiet {
+                    self.emit_content_job_finished(
+                        &session_id,
+                        pack_name,
+                        &file_name,
+                        instance_id,
+                        &project_id,
+                        false,
+                    );
+                }
+                return Err(err);
+            }
+            Some(staging)
+        };
+        if !quiet {
             self.emit_content_job_finished(
                 &session_id,
                 pack_name,
                 &file_name,
                 instance_id,
                 &project_id,
-                false,
+                true,
             );
-            return Err(err);
         }
-        self.emit_content_job_finished(
-            &session_id,
-            pack_name,
-            &file_name,
-            instance_id,
-            &project_id,
-            true,
-        );
 
         let parent_rel = Path::new(&rel)
             .parent()
@@ -1236,11 +1471,16 @@ impl ContentService {
             .unwrap_or_default();
         let can_index = parent_rel == category_dir(&category).replace('\\', "/");
         if can_index {
-            if let Some((slug, name, icon)) = metadata.get(&project_id) {
+            if let Some(meta) = metadata.get(&project_id) {
                 let obj = entry.as_object_mut().unwrap();
-                obj.insert("slug".into(), json!(slug));
-                obj.insert("name".into(), json!(name));
-                obj.insert("iconUrl".into(), json!(icon));
+                obj.insert("slug".into(), json!(meta.slug));
+                obj.insert("name".into(), json!(meta.name));
+                obj.insert("iconUrl".into(), json!(meta.icon_url));
+                if obj.get("env").is_none() {
+                    if let Some(env) = &meta.env {
+                        obj.insert("env".into(), env.clone());
+                    }
+                }
                 obj.insert("projectMetadataResolved".into(), json!(true));
             }
             self.finalize_installed(
@@ -1251,16 +1491,23 @@ impl ContentService {
                 &category,
                 &file_name,
                 entry,
-                &staging,
+                staging.as_deref(),
                 &dest,
+                file.hashes_sha1.as_deref(),
             )?;
+        } else if let Some(staging) = staging.as_ref() {
+            self.library
+                .place_from_staging(staging, &dest, file.hashes_sha1.as_deref())?;
         } else {
-            let _ = fs::remove_file(&dest);
-            fs::rename(&staging, &dest).or_else(|_| {
-                fs::copy(&staging, &dest)?;
-                fs::remove_file(&staging)?;
-                Ok::<(), std::io::Error>(())
-            })?;
+            let sha1 = file
+                .hashes_sha1
+                .as_deref()
+                .ok_or_else(|| CoreError::msg("content-library: mrpack cache hit without sha1"))?;
+            if !self.library.try_place_existing(sha1, &dest)? {
+                return Err(CoreError::msg(format!(
+                    "content-library missing blob for {sha1}"
+                )));
+            }
         }
         Ok(())
     }
@@ -1634,7 +1881,7 @@ impl ContentService {
         let game_version = profile.get("minecraftVersion").and_then(|v| v.as_str());
         for entry in &mut index.items {
             let provider = entry.get("provider").and_then(|v| v.as_str()).unwrap_or("");
-            if provider != "modrinth" {
+            if provider != "modrinth" && provider != "curseforge" {
                 entry
                     .as_object_mut()
                     .unwrap()
@@ -1658,11 +1905,16 @@ impl ContentService {
             } else {
                 vec![]
             };
-            match self
-                .modrinth
-                .find_update(project_id, version_id, category, game_version, &entry_loaders)
-                .await
-            {
+            let update = if provider == "curseforge" {
+                self.curseforge
+                    .find_update(project_id, version_id, category, game_version, &entry_loaders)
+                    .await
+            } else {
+                self.modrinth
+                    .find_update(project_id, version_id, category, game_version, &entry_loaders)
+                    .await
+            };
+            match update {
                 Ok(Some((vid, vnum))) => {
                     let obj = entry.as_object_mut().unwrap();
                     obj.insert("updateAvailable".into(), json!(true));
@@ -1679,10 +1931,44 @@ impl ContentService {
                 }
             }
         }
+        // 問い合わせ中に追加・削除された項目を消さないよう、最新の index へ更新情報だけ移す
+        const UPDATE_KEYS: [&str; 4] = [
+            "updateAvailable",
+            "latestVersionId",
+            "latestVersionNumber",
+            "latestVersionType",
+        ];
+        let checked: HashMap<String, Value> = index
+            .items
+            .into_iter()
+            .filter_map(|i| Some((i.get("id")?.as_str()?.to_string(), i)))
+            .collect();
         let index_lock = self.lock_index(instance_id);
         let _guard = index_lock.lock();
-        self.write_index(instance_id, &index)?;
-        Ok(Value::Array(index.items))
+        let mut current = self.read_index(instance_id)?;
+        for item in &mut current.items {
+            let Some(src) = item
+                .get("id")
+                .and_then(|v| v.as_str())
+                .and_then(|id| checked.get(id))
+            else {
+                continue;
+            };
+            if src.get("versionId") != item.get("versionId") {
+                continue;
+            }
+            let Some(obj) = item.as_object_mut() else {
+                continue;
+            };
+            for key in UPDATE_KEYS {
+                match src.get(key) {
+                    Some(v) => obj.insert(key.into(), v.clone()),
+                    None => obj.remove(key),
+                };
+            }
+        }
+        self.write_index(instance_id, &current)?;
+        Ok(Value::Array(current.items))
     }
 
     pub fn list_media(&self, instance_id: &str, kind: &str) -> CoreResult<Value> {
@@ -1938,20 +2224,43 @@ impl ContentService {
         });
     }
 
-    fn finish_instance_create_progress(&self, profile_id: &str, ok: bool) {
+    fn emit_instance_create_progress(
+        &self,
+        profile_id: &str,
+        current: f64,
+        total: f64,
+        status: &str,
+    ) {
+        let percent = if total > 0.0 {
+            Some((current / total) * 100.0)
+        } else {
+            None
+        };
         self.events.emit_progress(ProgressEvent {
             scope: "download".into(),
             kind: Some("content".into()),
             job_id: Some(format!("instance-create-{profile_id}")),
             session_id: Some(format!("instance-create-{profile_id}")),
-            current: 1.0,
-            total: 1.0,
-            percent: Some(100.0),
+            current,
+            total,
+            percent,
             bytes_per_second: None,
             message_key: Some("content.creatingInstance".into()),
-            status: Some(if ok { "completed" } else { "failed" }.into()),
-            meta: Some(json!({ "instanceId": profile_id, "instanceReady": true })),
+            status: Some(status.into()),
+            meta: Some(json!({
+              "instanceId": profile_id,
+              "instanceReady": true
+            })),
         });
+    }
+
+    fn finish_instance_create_progress(&self, profile_id: &str, ok: bool) {
+        self.emit_instance_create_progress(
+            profile_id,
+            1.0,
+            1.0,
+            if ok { "completed" } else { "failed" },
+        );
     }
 
     async fn download_and_finalize(
@@ -1959,6 +2268,17 @@ impl ContentService {
         instance_id: &str,
         instance_dir: &Path,
         resolved: &ResolvedContentFile,
+    ) -> CoreResult<Value> {
+        self.download_and_finalize_opts(instance_id, instance_dir, resolved, false)
+            .await
+    }
+
+    async fn download_and_finalize_opts(
+        &self,
+        instance_id: &str,
+        instance_dir: &Path,
+        resolved: &ResolvedContentFile,
+        quiet: bool,
     ) -> CoreResult<Value> {
         let dest_dir = instance_dir.join(category_dir(&resolved.category));
         {
@@ -1968,33 +2288,49 @@ impl ContentService {
                 .map_err(|e| CoreError::msg(e.to_string()))??;
         }
         let dest_path = dest_dir.join(&resolved.file_name);
-        let staging = dest_path.with_extension(format!("download-{}", Uuid::new_v4()));
         let entry = to_installed_entry(resolved, true);
         let session_id = format!("content-{instance_id}-{}", resolved.project_id);
-        let result = self
-            .download_to_file_ua(
-                &resolved.download_url,
-                &staging,
-                resolved.sha1.as_deref(),
-                &session_id,
-                &resolved.name,
-                &resolved.file_name,
-                instance_id,
-                &resolved.project_id,
-            )
-            .await;
-        if let Err(err) = result {
-            self.emit_content_job_finished(
-                &session_id,
-                &resolved.name,
-                &resolved.file_name,
-                instance_id,
-                &resolved.project_id,
-                false,
-            );
-            return Err(err);
-        }
-        // 配置（rename / index）は IO 枠で直列化し、閲覧 UI へのディスク負荷を抑える
+
+        // Library hit: skip network; finalize will hard-link after removing old files.
+        let library_hit = resolved
+            .sha1
+            .as_deref()
+            .is_some_and(|sha1| self.library.has(sha1));
+
+        let staging = if library_hit {
+            None
+        } else {
+            let staging = dest_path.with_extension(format!("download-{}", Uuid::new_v4()));
+            let result = self
+                .download_to_file_ua(
+                    &resolved.download_url,
+                    &staging,
+                    resolved.sha1.as_deref(),
+                    &session_id,
+                    &resolved.name,
+                    &resolved.file_name,
+                    instance_id,
+                    &resolved.project_id,
+                    quiet,
+                )
+                .await;
+            if let Err(err) = result {
+                if !quiet {
+                    self.emit_content_job_finished(
+                        &session_id,
+                        &resolved.name,
+                        &resolved.file_name,
+                        instance_id,
+                        &resolved.project_id,
+                        false,
+                    );
+                }
+                return Err(err);
+            }
+            Some(staging)
+        };
+
+        // 配置（library / index）は IO 枠で直列化し、閲覧 UI へのディスク負荷を抑える
         let _io = self.concurrency.acquire_io(GateClass::Interactive).await;
         let finalize = {
             let service = self.clone_service();
@@ -2007,6 +2343,7 @@ impl ContentService {
             let entry_clone = entry.clone();
             let staging = staging.clone();
             let dest_path = dest_path.clone();
+            let known_sha1 = resolved.sha1.clone();
             tokio::task::spawn_blocking(move || {
                 service.finalize_installed(
                     &instance_id,
@@ -2016,8 +2353,9 @@ impl ContentService {
                     &category,
                     &file_name,
                     entry_clone,
-                    &staging,
+                    staging.as_deref(),
                     &dest_path,
+                    known_sha1.as_deref(),
                 )
             })
             .await
@@ -2025,24 +2363,28 @@ impl ContentService {
         };
         drop(_io);
         if let Err(err) = finalize {
+            if !quiet {
+                self.emit_content_job_finished(
+                    &session_id,
+                    &resolved.name,
+                    &resolved.file_name,
+                    instance_id,
+                    &resolved.project_id,
+                    false,
+                );
+            }
+            return Err(err);
+        }
+        if !quiet {
             self.emit_content_job_finished(
                 &session_id,
                 &resolved.name,
                 &resolved.file_name,
                 instance_id,
                 &resolved.project_id,
-                false,
+                true,
             );
-            return Err(err);
         }
-        self.emit_content_job_finished(
-            &session_id,
-            &resolved.name,
-            &resolved.file_name,
-            instance_id,
-            &resolved.project_id,
-            true,
-        );
         Ok(entry)
     }
 
@@ -2126,6 +2468,7 @@ impl ContentService {
         file: &str,
         instance_id: &str,
         project_id: &str,
+        quiet: bool,
     ) -> CoreResult<()> {
         let events = Arc::clone(&self.events);
         let session_id_owned = session_id.to_string();
@@ -2145,6 +2488,9 @@ impl ContentService {
             Some(&self.concurrency),
             GateClass::Interactive,
             |current, total| {
+                if quiet {
+                    return;
+                }
                 if last_emit.elapsed() < PROGRESS_EMIT_INTERVAL && current + 1 < total {
                     return;
                 }
@@ -2227,6 +2573,8 @@ impl ContentService {
         Ok(buf)
     }
 
+    /// Update content index and place `staging` into the shared library + instance path.
+    /// When `staging` is `None`, `dest` is already populated (library cache hit).
     #[allow(clippy::too_many_arguments)]
     fn finalize_installed(
         &self,
@@ -2237,13 +2585,16 @@ impl ContentService {
         category: &str,
         file_name: &str,
         entry: Value,
-        staging: &Path,
+        staging: Option<&Path>,
         dest: &Path,
+        known_sha1: Option<&str>,
     ) -> CoreResult<()> {
         let index_lock = self.lock_index(instance_id);
         let _guard = index_lock.lock();
         if self.instances.get(instance_id)?.is_none() {
-            let _ = fs::remove_file(staging);
+            if let Some(staging) = staging {
+                let _ = fs::remove_file(staging);
+            }
             return Ok(());
         }
         let mut index = self.read_index(instance_id)?;
@@ -2268,12 +2619,22 @@ impl ContentService {
                 i.get("id").and_then(|v| v.as_str()) != old.get("id").and_then(|v| v.as_str())
             });
         }
-        let _ = fs::remove_file(dest);
-        fs::rename(staging, dest).or_else(|_| {
-            fs::copy(staging, dest)?;
-            fs::remove_file(staging)?;
-            Ok::<(), std::io::Error>(())
-        })?;
+        if let Some(staging) = staging {
+            let sha1_hint = known_sha1.or_else(|| entry.get("sha1").and_then(|v| v.as_str()));
+            self.library
+                .place_from_staging(staging, dest, sha1_hint)?;
+        } else {
+            let sha1 = known_sha1
+                .or_else(|| entry.get("sha1").and_then(|v| v.as_str()))
+                .ok_or_else(|| {
+                    CoreError::msg("content-library: cache hit without sha1")
+                })?;
+            if !self.library.try_place_existing(sha1, dest)? {
+                return Err(CoreError::msg(format!(
+                    "content-library missing blob for {sha1}"
+                )));
+            }
+        }
         let _ = file_name;
         index.items.push(entry);
         self.write_index(instance_id, &index)?;
@@ -2312,13 +2673,11 @@ impl ContentService {
     }
 
     fn write_index(&self, instance_id: &str, index: &IndexFile) -> CoreResult<()> {
-        let path = self.index_path(instance_id);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let data = json!({ "items": index.items });
-        fs::write(path, serde_json::to_string_pretty(&data)?)?;
-        Ok(())
+        write_atomic(
+            &self.index_path(instance_id),
+            serde_json::to_string_pretty(&data)?.as_bytes(),
+        )
     }
 }
 
@@ -2431,7 +2790,7 @@ fn pick_loader(loaders: &[String]) -> String {
 }
 
 fn to_installed_entry(resolved: &ResolvedContentFile, meta_resolved: bool) -> Value {
-    json!({
+    let mut entry = json!({
       "id": Uuid::new_v4().to_string(),
       "provider": resolved.provider,
       "projectId": resolved.project_id,
@@ -2450,7 +2809,14 @@ fn to_installed_entry(resolved: &ResolvedContentFile, meta_resolved: bool) -> Va
       "enabled": true,
       "installedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
       "updateAvailable": false
-    })
+    });
+    if let Some(env) = &resolved.env {
+        entry
+            .as_object_mut()
+            .unwrap()
+            .insert("env".into(), env.clone());
+    }
+    entry
 }
 
 fn string_array(v: Option<&Value>) -> Vec<String> {

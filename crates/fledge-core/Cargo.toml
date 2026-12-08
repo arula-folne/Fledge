@@ -1,6 +1,6 @@
 [package]
 name = "fledge-core"
-version = "0.7.3"
+version = "0.8.0"
 description = "Fledge launcher core (Rust)"
 edition.workspace = true
 license.workspace = true
@@ -29,10 +29,12 @@ futures-util = { workspace = true }
 hex = { workspace = true }
 discord-rich-presence = "1.1.0"
 encoding_rs = "0.8"
+modrinth-sandbox = { path = "../modrinth-sandbox" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security_Cryptography",
   "Win32_System_Memory",
+  "Win32_System_Threading",
 ] }

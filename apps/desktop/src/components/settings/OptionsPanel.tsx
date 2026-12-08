@@ -48,17 +48,12 @@ export function OptionsPanel({ onMessage }: Props) {
   const busy = exportOptionsMutation.isPending || importOptionsMutation.isPending
 
   return (
-    <div className="space-y-3">
-      <div>
-        <h3 className="text-sm font-medium text-[var(--color-text)]">{t('settings.optionsTitle')}</h3>
-        <p className="mt-1 text-xs text-[var(--color-text-muted)]">{t('settings.optionsHint')}</p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="primary"
-          disabled={busy}
-          onClick={() => exportOptionsMutation.mutate()}
-        >
+    <div className="space-y-4">
+      <p className="text-sm leading-relaxed text-[var(--color-text-muted)]">
+        {t('settings.optionsHint')}
+      </p>
+      <div className="flex flex-wrap gap-2.5">
+        <Button variant="primary" disabled={busy} onClick={() => exportOptionsMutation.mutate()}>
           {exportOptionsMutation.isPending ? t('common.loading') : t('settings.optionsExport')}
         </Button>
         <Button disabled={busy} onClick={() => setImportConfirmOpen(true)}>

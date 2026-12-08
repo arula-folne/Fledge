@@ -10,7 +10,7 @@ import {
   type Ref,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from '../layout/fledgeUiScaleRoot'
+import { getFledgeUiScaleRoot, getLocalRect, getLocalViewport } from '../layout/fledgeUiScaleRoot'
 
 const DEFAULT_DELAY_MS = 450
 
@@ -75,15 +75,16 @@ export function HoverTip({
   const showAtAnchor = useCallback(() => {
     const el = anchorRef.current
     if (!el) return
-    const rect = el.getBoundingClientRect()
+    const rect = getLocalRect(el)
+    const vw = getLocalViewport().width
     if (placement === 'right') {
-      const left = Math.min(rect.right + 8, window.innerWidth - 12)
+      const left = Math.min(rect.right + 8, vw - 12)
       const top = rect.top + rect.height / 2
       setPos({ top, left })
     } else {
-      const tipWidth = Math.min(16 * 16, window.innerWidth - 16)
+      const tipWidth = Math.min(22 * 16, vw - 16)
       let left = rect.left + rect.width / 2
-      left = Math.max(8 + tipWidth / 2, Math.min(left, window.innerWidth - 8 - tipWidth / 2))
+      left = Math.max(8 + tipWidth / 2, Math.min(left, vw - 8 - tipWidth / 2))
       setPos({ top: rect.top - 8, left })
     }
     setOpen(true)
@@ -130,8 +131,8 @@ export function HoverTip({
 
   const tipClass =
     placement === 'right'
-      ? 'pointer-events-none fixed z-[11010] max-w-[16rem] -translate-y-1/2 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[11px] leading-snug text-[var(--color-text)] shadow-sm'
-      : 'pointer-events-none fixed z-[11010] max-w-[16rem] -translate-x-1/2 -translate-y-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-[11px] leading-snug text-[var(--color-text)] shadow-sm'
+      ? 'pointer-events-none fixed z-[11010] max-w-[22rem] -translate-y-1/2 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm leading-relaxed text-[var(--color-text)] shadow-md'
+      : 'pointer-events-none fixed z-[11010] max-w-[22rem] -translate-x-1/2 -translate-y-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm leading-relaxed text-[var(--color-text)] shadow-md'
 
   return (
     <>

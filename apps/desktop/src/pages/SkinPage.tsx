@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { IconCheck, IconPencil, IconPlus, IconUpload } from '@tabler/icons-react'
-import { MAX_UPLOADED_SKINS, type CapeEntry, type SkinEntry, type SkinModel, type Settings } from '@fledge/shared'
+import { IconCheck, IconPencil, IconPlus, IconStar, IconStarFilled, IconUpload } from '@tabler/icons-react'
+import {
+  MAX_UPLOADED_SKINS,
+  SKIN_FAVORITES_MAX,
+  type CapeEntry,
+  type SkinEntry,
+  type SkinModel,
+  type Settings,
+} from '@fledge/shared'
+import { HoverTip } from '../components/ui/HoverTip'
 import { fledgeApi } from '../api/fledgeApi'
 import { loadSessionQuery, sessionQueryOptions } from '../features/auth/sessionCache'
 import { Button } from '../components/ui/Button'
@@ -27,6 +35,7 @@ export default function SkinPage() {
   const [registerOpen, setRegisterOpen] = useState(false)
   const [editing, setEditing] = useState<SkinEntry | null>(null)
   const [editingCapeOnly, setEditingCapeOnly] = useState<SkinEntry | null>(null)
+  const [favoriteNameTarget, setFavoriteNameTarget] = useState<SkinEntry | null>(null)
   const skinListRef = useRef<HTMLElement>(null)
 
   const scrollToSkinList = () => {
@@ -47,9 +56,35 @@ export default function SkinPage() {
   const selectedId = settingsQuery.data?.selectedSkinId
   const defaults = (skinsQuery.data ?? []).filter((s) => s.source === 'default')
   const uploads = (skinsQuery.data ?? []).filter((s) => s.source === 'upload')
+  const favorites = (skinsQuery.data ?? []).filter((s) => s.source === 'favorite')
+  const favoriteOriginIds = new Set(
+    favorites.map((s) => s.originId).filter((id): id is string => Boolean(id)),
+  )
   const canAdd = uploads.length < MAX_UPLOADED_SKINS
+  const canFavoriteMore = favorites.length < SKIN_FAVORITES_MAX
   const selectedSkin =
     (skinsQuery.data ?? []).find((s) => s.id === selectedId) ?? defaults[0] ?? null
+
+  const isSkinFavorited = (skin: SkinEntry) =>
+    skin.source === 'favorite' || favoriteOriginIds.has(skin.id)
+
+  const toggleFavoriteMutation = useMutation({
+    mutationFn: (input: { id: string; name?: string }) => fledgeApi.skins.toggleFavorite(input),
+    onSuccess: (list) => {
+      queryClient.setQueryData(['skins'], list)
+      void queryClient.invalidateQueries({ queryKey: ['settings'] })
+      void queryClient.invalidateQueries({ queryKey: ['account-face'] })
+    },
+  })
+
+  const requestFavoriteToggle = (skin: SkinEntry) => {
+    if (isSkinFavorited(skin)) {
+      toggleFavoriteMutation.mutate({ id: skin.id })
+      return
+    }
+    if (!canFavoriteMore) return
+    setFavoriteNameTarget(skin)
+  }
 
   const selectMutation = useMutation({
     mutationFn: (input: { skinId: string; model?: SkinModel }) => fledgeApi.skins.select(input),
@@ -91,9 +126,7 @@ export default function SkinPage() {
       ? skinCapeIds[selectedId]
       : undefined
   const previewCapeId =
-    preferredCapeId !== undefined
-      ? preferredCapeId
-      : (capes.find((c) => c.active)?.id ?? null)
+    preferredCapeId !== undefined ? preferredCapeId : (capes.find((c) => c.active)?.id ?? null)
   const previewCapeUrl = previewCapeId
     ? (capes.find((c) => c.id === previewCapeId)?.url ?? null)
     : null
@@ -184,7 +217,7 @@ export default function SkinPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" data-fledge-tutorial="tutorial-skin">
-      <h1 className="text-lg font-semibold">{t('skin.title')}</h1>
+      <h1 className="text-lg font-medium">{t('skin.title')}</h1>
       <p className="text-xs text-[var(--color-text-muted)]">{t('skin.playHint')}</p>
       {selectMutation.isError ? (
         <p className="text-xs text-[var(--color-danger)]">
@@ -196,8 +229,10 @@ export default function SkinPage() {
 
       <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <aside className="relative z-10 flex h-full min-h-0 flex-col items-center overflow-hidden rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5">
-          <p className="mb-0.5 shrink-0 text-xs font-medium text-[var(--color-text)]">{t('skin.current')}</p>
-          <p className="mb-2 shrink-0 text-[10px] leading-tight text-[var(--color-text-muted)]">
+          <p className="mb-0.5 shrink-0 text-xs font-medium text-[var(--color-text)]">
+            {t('skin.current')}
+          </p>
+          <p className="mb-2 shrink-0 text-[11px] leading-tight text-[var(--color-text-muted)]">
             {t('skin.dragHint')}
           </p>
           {/* 高さ上限を外し、パネル内の余白いっぱいに伸ばす（全画面対応） */}
@@ -222,7 +257,7 @@ export default function SkinPage() {
             <div className="mt-2 w-full shrink-0 text-center">
               <div className="flex items-center justify-center gap-1.5">
                 <span className="text-sm font-medium">{selectedSkin.name}</span>
-                <span className="rounded-[var(--radius-sm)] bg-[var(--color-selection)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-on-selection)]">
+                <span className="rounded-[var(--radius-sm)] bg-[var(--color-selection)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-on-selection)]">
                   {t('skin.using')}
                 </span>
                 <button
@@ -230,14 +265,17 @@ export default function SkinPage() {
                   className="inline-flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-text-muted)] transition hover:bg-[var(--color-hover)] hover:text-[var(--color-text)]"
                   aria-label={t('skin.edit')}
                   onClick={() => {
-                    if (selectedSkin.source === 'upload') setEditing(selectedSkin)
-                    else setEditingCapeOnly(selectedSkin)
+                    if (selectedSkin.source === 'upload' || selectedSkin.source === 'favorite') {
+                      setEditing(selectedSkin)
+                    } else {
+                      setEditingCapeOnly(selectedSkin)
+                    }
                   }}
                 >
                   <IconPencil size={20} stroke={1.8} />
                 </button>
               </div>
-              <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+              <div className="mt-0.5 text-xs text-[var(--color-text-muted)]">
                 {selectedSkin.model === 'slim' ? t('skin.model.slim') : t('skin.model.wide')}
               </div>
             </div>
@@ -253,20 +291,69 @@ export default function SkinPage() {
           </h2>
 
           <div className="mb-1.5 flex items-baseline justify-between gap-2">
-            <p className="text-[11px] font-semibold tracking-wide text-[var(--color-text-muted)]">
+            <p className="text-xs font-medium tracking-wide text-[var(--color-text-muted)]">
+              {t('skin.favorites')}
+            </p>
+            <p className="text-[11px] text-[var(--color-text-muted)]">
+              {t('skin.count', { count: favorites.length, max: SKIN_FAVORITES_MAX })}
+            </p>
+          </div>
+          <p className="-mt-0.5 mb-1.5 text-[11px] text-[var(--color-text-muted)]">
+            {t('skin.favoritesHint')}
+          </p>
+          {favorites.length > 0 ? (
+            <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
+              {favorites.map((skin) => {
+                const selected = selectedId === skin.id
+                return (
+                  <SkinCard
+                    key={skin.id}
+                    selected={selected}
+                    favorited
+                    title={skin.name}
+                    subtitle={
+                      selected
+                        ? t('skin.using')
+                        : skin.model === 'slim'
+                          ? t('skin.model.slim')
+                          : t('skin.model.wide')
+                    }
+                    onClick={() => applySkinSelection(skin.id, skin.model)}
+                    onEdit={() => setEditing(skin)}
+                    onToggleFavorite={() => requestFavoriteToggle(skin)}
+                    favoriteDisabled={toggleFavoriteMutation.isPending}
+                  >
+                    <SkinEntryThumb skin={skin} />
+                  </SkinCard>
+                )
+              })}
+            </div>
+          ) : (
+            <p className="mb-3 text-[11px] text-[var(--color-text-muted)]">{t('skin.favorites.empty')}</p>
+          )}
+          {!canFavoriteMore ? (
+            <p className="-mt-2 mb-3 text-xs text-[var(--color-text-muted)]">
+              {t('skin.favorites.limitReached', { max: SKIN_FAVORITES_MAX })}
+            </p>
+          ) : null}
+
+          <div className="mb-1.5 flex items-baseline justify-between gap-2">
+            <p className="text-xs font-medium tracking-wide text-[var(--color-text-muted)]">
               {t('skin.mySkin')}
             </p>
-            <p className="text-[10px] text-[var(--color-text-muted)]">
+            <p className="text-[11px] text-[var(--color-text-muted)]">
               {t('skin.count', { count: uploads.length, max: MAX_UPLOADED_SKINS })}
             </p>
           </div>
           <div className="mb-3 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
             {uploads.map((skin) => {
               const selected = selectedId === skin.id
+              const favorited = isSkinFavorited(skin)
               return (
                 <SkinCard
                   key={skin.id}
                   selected={selected}
+                  favorited={favorited}
                   title={skin.name}
                   subtitle={
                     selected
@@ -277,6 +364,10 @@ export default function SkinPage() {
                   }
                   onClick={() => applySkinSelection(skin.id, skin.model)}
                   onEdit={() => setEditing(skin)}
+                  onToggleFavorite={() => requestFavoriteToggle(skin)}
+                  favoriteDisabled={
+                    toggleFavoriteMutation.isPending || (!favorited && !canFavoriteMore)
+                  }
                 >
                   <SkinEntryThumb skin={skin} />
                 </SkinCard>
@@ -292,27 +383,29 @@ export default function SkinPage() {
               >
                 <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 text-[var(--color-text-muted)]">
                   <IconPlus size={22} stroke={1.6} />
-                  <span className="text-[11px]">{t('skin.add')}</span>
+                  <span className="text-xs">{t('skin.add')}</span>
                 </div>
               </SkinCard>
             ) : null}
           </div>
           {!canAdd ? (
-            <p className="-mt-2 mb-3 text-[11px] text-[var(--color-text-muted)]">
+            <p className="-mt-2 mb-3 text-xs text-[var(--color-text-muted)]">
               {t('skin.limitReached', { max: MAX_UPLOADED_SKINS })}
             </p>
           ) : null}
 
-          <p className="mb-1.5 text-[11px] font-semibold tracking-wide text-[var(--color-text-muted)]">
+          <p className="mb-1.5 text-xs font-medium tracking-wide text-[var(--color-text-muted)]">
             {t('skin.sectionDefaults')}
           </p>
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
             {defaults.map((skin) => {
               const selected = selectedId === skin.id
+              const favorited = isSkinFavorited(skin)
               return (
                 <SkinCard
                   key={skin.id}
                   selected={selected}
+                  favorited={favorited}
                   title={skin.name}
                   subtitle={
                     selected
@@ -323,6 +416,10 @@ export default function SkinPage() {
                   }
                   onClick={() => applySkinSelection(skin.id, skin.model)}
                   onEdit={() => setEditingCapeOnly(skin)}
+                  onToggleFavorite={() => requestFavoriteToggle(skin)}
+                  favoriteDisabled={
+                    toggleFavoriteMutation.isPending || (!favorited && !canFavoriteMore)
+                  }
                 >
                   <SkinEntryThumb skin={skin} />
                 </SkinCard>
@@ -331,6 +428,18 @@ export default function SkinPage() {
           </div>
         </section>
       </div>
+
+      <FavoriteNameDialog
+        open={favoriteNameTarget != null}
+        defaultName={favoriteNameTarget?.name ?? ''}
+        saving={toggleFavoriteMutation.isPending}
+        onClose={() => setFavoriteNameTarget(null)}
+        onSave={async (name) => {
+          if (!favoriteNameTarget) return
+          await toggleFavoriteMutation.mutateAsync({ id: favoriteNameTarget.id, name })
+          setFavoriteNameTarget(null)
+        }}
+      />
 
       <RegisterSkinDialog
         open={registerOpen}
@@ -382,13 +491,20 @@ export default function SkinPage() {
               },
             )
           }}
-        />      ) : null}
+        />
+      ) : null}
 
       {editing ? (
         <EditSkinDialog
           skin={editing}
-          usedNames={uploads.filter((s) => s.id !== editing.id).map((s) => s.name)}
-          saving={updateMutation.isPending || removeMutation.isPending}
+          usedNames={(editing.source === 'favorite' ? favorites : uploads)
+            .filter((s) => s.id !== editing.id)
+            .map((s) => s.name)}
+          saving={
+            updateMutation.isPending ||
+            removeMutation.isPending ||
+            toggleFavoriteMutation.isPending
+          }
           capes={capes}
           capeId={
             Object.prototype.hasOwnProperty.call(skinCapeIds, editing.id)
@@ -397,9 +513,7 @@ export default function SkinPage() {
           }
           loggedIn={loggedIn}
           capesLoading={capesQuery.isLoading}
-          onSelectCape={(capeId) =>
-            persistSkinCape.mutate({ skinId: editing.id, capeId })
-          }
+          onSelectCape={(capeId) => persistSkinCape.mutate({ skinId: editing.id, capeId })}
           onClose={() => setEditing(null)}
           onSave={async (name, model, file) => {
             let bytes: number[] | undefined
@@ -443,7 +557,11 @@ export default function SkinPage() {
             }
           }}
           onRemove={async () => {
-            await removeMutation.mutateAsync(editing.id)
+            if (editing.source === 'favorite') {
+              await toggleFavoriteMutation.mutateAsync({ id: editing.id })
+            } else {
+              await removeMutation.mutateAsync(editing.id)
+            }
             setEditing(null)
           }}
         />
@@ -454,22 +572,29 @@ export default function SkinPage() {
 
 function SkinCard({
   selected,
+  favorited = false,
   title,
   subtitle,
   onClick,
   onEdit,
+  onToggleFavorite,
+  favoriteDisabled = false,
   dashed,
   children,
 }: {
   selected: boolean
+  favorited?: boolean
   title: string
   subtitle: string
   onClick: () => void
   onEdit?: () => void
+  onToggleFavorite?: () => void
+  favoriteDisabled?: boolean
   dashed?: boolean
   children: ReactNode
 }) {
   const { t } = useTranslation()
+  const favoriteTip = favorited ? t('skin.favorites.removeHover') : t('skin.favorites.addHover')
   return (
     <div
       className={[
@@ -492,8 +617,37 @@ function SkinCard({
           {children}
         </div>
       </button>
+      {onToggleFavorite ? (
+        <div className="absolute top-1 left-1 z-[1]">
+          <HoverTip label={favoriteTip}>
+            <button
+              type="button"
+              className={[
+                'inline-flex size-7 items-center justify-center rounded-[var(--radius-sm)] transition',
+                favorited
+                  ? 'bg-[var(--color-surface)]/90 text-amber-400 hover:bg-[var(--color-hover)]'
+                  : 'bg-[var(--color-surface)]/80 text-[var(--color-text-muted)] hover:bg-[var(--color-hover)] hover:text-amber-400',
+                favoriteDisabled && !favorited ? 'opacity-40' : '',
+              ].join(' ')}
+              aria-label={favorited ? t('skin.favorites.remove') : t('skin.favorites.add')}
+              aria-pressed={favorited}
+              disabled={favoriteDisabled && !favorited}
+              onClick={(e) => {
+                e.stopPropagation()
+                onToggleFavorite()
+              }}
+            >
+              {favorited ? (
+                <IconStarFilled size={16} stroke={1.5} aria-hidden />
+              ) : (
+                <IconStar size={16} stroke={1.75} aria-hidden />
+              )}
+            </button>
+          </HoverTip>
+        </div>
+      ) : null}
       {selected ? (
-        <span className="pointer-events-none absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-[var(--radius-sm)] bg-[var(--color-selection)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--color-on-selection)]">
+        <span className="pointer-events-none absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-[var(--radius-sm)] bg-[var(--color-selection)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-on-selection)]">
           <IconCheck size={11} stroke={2.2} />
           {t('skin.using')}
         </span>
@@ -501,7 +655,7 @@ function SkinCard({
       <div className="flex shrink-0 items-center gap-1 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-1">
         <button type="button" onClick={onClick} className="min-w-0 flex-1 text-left">
           <div className="truncate text-xs font-medium">{title}</div>
-          <div className="truncate text-[10px] text-[var(--color-text-muted)]">{subtitle}</div>
+          <div className="truncate text-[11px] text-[var(--color-text-muted)]">{subtitle}</div>
         </button>
         {onEdit ? (
           <button
@@ -536,8 +690,7 @@ function escapeRegExp(value: string): string {
 
 function useSkinImageUrl(skin: SkinEntry, enabled = true): string | undefined {
   const tauri = isTauriApp()
-  const bundledTexture =
-    skin.source === 'default' ? defaultSkinTextureUrl(skin.id) : undefined
+  const bundledTexture = skin.source === 'default' ? defaultSkinTextureUrl(skin.id) : undefined
 
   // data URL を優先（skinview3d の読み込みが確実）。WarmupHost が裏で先に埋める。
   // 既定スキンは Vite 同梱テクスチャを最優先（製品版で resources/skins が無くても表示できる）。
@@ -644,6 +797,68 @@ function SkinEntryPreview({
   )
 }
 
+function FavoriteNameDialog({
+  open,
+  defaultName,
+  saving,
+  onClose,
+  onSave,
+}: {
+  open: boolean
+  defaultName: string
+  saving: boolean
+  onClose: () => void
+  onSave: (name: string) => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const [name, setName] = useState(defaultName)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (open) {
+      setName(defaultName)
+      setError(null)
+    }
+  }, [open, defaultName])
+
+  return (
+    <Dialog
+      open={open}
+      title={t('skin.favorites.saveTitle')}
+      subtitle={t('skin.favorites.saveHint')}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={saving}
+            onClick={() => {
+              void onSave(name.trim() || defaultName || t('skin.favorites')).catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : t('skin.favorites.limitReached', { max: SKIN_FAVORITES_MAX }))
+              })
+            }}
+          >
+            {saving ? t('common.loading') : t('skin.favorites.save')}
+          </Button>
+        </>
+      }
+    >
+      <TextField
+        label={t('skin.name')}
+        value={name}
+        maxLength={32}
+        placeholder={defaultName || t('skin.namePlaceholder')}
+        onChange={(e) => setName(e.target.value)}
+        autoFocus
+      />
+      {error ? <p className="mt-2 text-xs text-[var(--color-danger)]">{error}</p> : null}
+    </Dialog>
+  )
+}
+
 function RegisterSkinDialog({
   open,
   usedNames,
@@ -714,7 +929,11 @@ function RegisterSkinDialog({
             onClick={() => {
               if (!file) return
               void onSave(file, name.trim() || defaultName, model).catch((err: unknown) => {
-                setError(err instanceof Error ? err.message : t('skin.limitReached', { max: MAX_UPLOADED_SKINS }))
+                setError(
+                  err instanceof Error
+                    ? err.message
+                    : t('skin.limitReached', { max: MAX_UPLOADED_SKINS }),
+                )
               })
             }}
           >
@@ -906,9 +1125,7 @@ function EditCapeDialog({
     setLocalCapeId(capeId)
   }, [capeId, skin.id])
 
-  const previewCapeUrl = localCapeId
-    ? (capes.find((c) => c.id === localCapeId)?.url ?? null)
-    : null
+  const previewCapeUrl = localCapeId ? (capes.find((c) => c.id === localCapeId)?.url ?? null) : null
 
   return (
     <Dialog
@@ -945,13 +1162,13 @@ function EditCapeDialog({
             )}
           </div>
           <p className="text-center text-xs text-[var(--color-text-muted)]">{skin.name}</p>
-          <p className="text-center text-[10px] leading-tight text-[var(--color-text-muted)]">
+          <p className="text-center text-[11px] leading-tight text-[var(--color-text-muted)]">
             {t('skin.dragHint')}
           </p>
         </div>
         <div className="flex min-w-0 flex-col gap-2">
           <div className="text-sm font-medium text-[var(--color-text)]">{t('skin.cape')}</div>
-          <p className="text-[11px] text-[var(--color-text-muted)]">{t('skin.cape.perSkinHint')}</p>
+          <p className="text-xs text-[var(--color-text-muted)]">{t('skin.cape.perSkinHint')}</p>
           {!loggedIn ? (
             <p className="text-xs text-[var(--color-text-muted)]">{t('skin.cape.loginRequired')}</p>
           ) : loading ? (
@@ -966,7 +1183,8 @@ function EditCapeDialog({
                 setLocalCapeId(next)
                 onSelectCape(next)
               }}
-            />          )}
+            />
+          )}
         </div>
       </div>
     </Dialog>
@@ -1010,9 +1228,7 @@ function EditSkinDialog({
   const existingUrl = useSkinImageUrl(skin)
   const defaultName = nextDefaultSkinName(usedNames, t('skin.mySkin'))
   const previewUrl = pendingPreviewUrl ?? existingUrl
-  const previewCapeUrl = localCapeId
-    ? (capes.find((c) => c.id === localCapeId)?.url ?? null)
-    : null
+  const previewCapeUrl = localCapeId ? (capes.find((c) => c.id === localCapeId)?.url ?? null) : null
 
   useEffect(() => {
     setName(skin.name)
@@ -1053,7 +1269,7 @@ function EditSkinDialog({
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <Button variant="danger" disabled={saving} onClick={() => setRemoveOpen(true)}>
-              {t('skin.remove')}
+              {skin.source === 'favorite' ? t('skin.favorites.remove') : t('skin.remove')}
             </Button>
             <div className="flex gap-2">
               <Button variant="ghost" onClick={onClose} disabled={saving}>
@@ -1105,7 +1321,7 @@ function EditSkinDialog({
               <IconUpload size={16} stroke={1.6} className="mr-1.5" aria-hidden />
               {t('skin.changeFile')}
             </Button>
-            <p className="text-center text-[10px] leading-tight text-[var(--color-text-muted)]">
+            <p className="text-center text-[11px] leading-tight text-[var(--color-text-muted)]">
               {t('skin.dragHint')}
             </p>
           </div>
@@ -1134,9 +1350,13 @@ function EditSkinDialog({
             </div>
             <div>
               <div className="mb-2 text-sm text-[var(--color-text-muted)]">{t('skin.cape')}</div>
-              <p className="mb-2 text-[11px] text-[var(--color-text-muted)]">{t('skin.cape.perSkinHint')}</p>
+              <p className="mb-2 text-xs text-[var(--color-text-muted)]">
+                {t('skin.cape.perSkinHint')}
+              </p>
               {!loggedIn ? (
-                <p className="text-xs text-[var(--color-text-muted)]">{t('skin.cape.loginRequired')}</p>
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  {t('skin.cape.loginRequired')}
+                </p>
               ) : capesLoading ? (
                 <p className="text-xs text-[var(--color-text-muted)]">{t('common.loading')}</p>
               ) : capes.length === 0 ? (
@@ -1170,9 +1390,17 @@ function EditSkinDialog({
       </Dialog>
       <ConfirmDialog
         open={removeOpen}
-        title={t('skin.remove')}
-        body={t('skin.removeConfirm')}
-        confirmLabel={t('skin.remove')}
+        title={
+          skin.source === 'favorite' ? t('skin.favorites.remove') : t('skin.remove')
+        }
+        body={
+          skin.source === 'favorite'
+            ? t('skin.favorites.removeConfirm')
+            : t('skin.removeConfirm')
+        }
+        confirmLabel={
+          skin.source === 'favorite' ? t('skin.favorites.remove') : t('skin.remove')
+        }
         pending={saving}
         onCancel={() => setRemoveOpen(false)}
         onConfirm={() => void onRemove()}

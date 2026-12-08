@@ -3,6 +3,8 @@ import tidalSummerLight from '../assets/themes/tidal-summer-2026-bg-light.png'
 import tidalSummerDark from '../assets/themes/tidal-summer-2026-bg-dark.png'
 import autumnDriftLight from '../assets/themes/autumn-drift-2026-bg-light.png'
 import autumnDriftDark from '../assets/themes/autumn-drift-2026-bg-dark.png'
+import winterPrismLight from '../assets/themes/winter-prism-2026-bg-light.png'
+import winterPrismDark from '../assets/themes/winter-prism-2026-bg-dark.png'
 
 /**
  * シーズンテーマ（スタンダードとは完全に別系統）。
@@ -112,6 +114,46 @@ const AUTUMN_DRIFT_2026_DARK: ThemeTokens = {
   bodyBg: '#120c1c',
 }
 
+/**
+ * Winter Prism 2026
+ * ライト: 引きの雪原・簡素な2玉雪だるま・遠景の成獣シカ
+ * ダーク: 左街並み・右ツリー・レンガ道・プレゼント・空にサンタとトナカイのシルエット
+ * 夏・秋と同系統の柔らかいイラスト質感（背景向きの落ち着いた構図）
+ */
+const WINTER_PRISM_2026_LIGHT: ThemeTokens = {
+  bg: '#d4e6f7',
+  surface: '#f5faff',
+  input: '#fbfdff',
+  border: '#b8d0e8',
+  text: '#1a2c44',
+  textMuted: '#4a6580',
+  accent: '#5b9fd4',
+  accentSoft: '#e2eef8',
+  hover: 'rgba(40, 70, 110, 0.08)',
+  onAccent: '#f7fbff',
+  scrollbar: '#9eb8d0',
+  zebra: '#e8f1fa',
+  scheme: 'light',
+  bodyBg: '#e8f2fc',
+}
+
+const WINTER_PRISM_2026_DARK: ThemeTokens = {
+  bg: '#121c32',
+  surface: '#1c2a48',
+  input: '#162238',
+  border: '#3a4e72',
+  text: '#eef6ff',
+  textMuted: '#a8bcd4',
+  accent: '#7ec8ef',
+  accentSoft: '#243454',
+  hover: 'rgba(220, 236, 255, 0.08)',
+  onAccent: '#0c1428',
+  scrollbar: '#0e1628',
+  zebra: '#182640',
+  scheme: 'dark',
+  bodyBg: '#0a1224',
+}
+
 /** 蓄積カタログ。新しいテーマは末尾に追加する（過去分も選択可能のまま残す） */
 export const SEASON_THEMES: readonly SeasonThemeDefinition[] = [
   {
@@ -155,6 +197,27 @@ export const SEASON_THEMES: readonly SeasonThemeDefinition[] = [
     },
     light: AUTUMN_DRIFT_2026_LIGHT,
     dark: AUTUMN_DRIFT_2026_DARK,
+  },
+  {
+    id: 'winter-prism-2026',
+    labelKey: 'settings.seasonTheme.winterPrism2026',
+    toneSupport: 'both',
+    previewBg: `url(${winterPrismLight}) center/cover no-repeat`,
+    illustration: { light: winterPrismLight, dark: winterPrismDark },
+    atmosphere: {
+      light: {
+        overlayClass: 'bg-gradient-to-b from-[#e8f2fc]/40 via-transparent to-[#d4e6f7]/35',
+        waveA: 'rgba(255, 255, 255, 0.42)',
+        waveB: 'rgba(91, 159, 212, 0.16)',
+      },
+      dark: {
+        overlayClass: 'bg-gradient-to-b from-[#0a1224]/55 via-[#121c32]/22 to-[#1c2a48]/45',
+        waveA: 'rgba(126, 200, 239, 0.22)',
+        waveB: 'rgba(180, 140, 220, 0.14)',
+      },
+    },
+    light: WINTER_PRISM_2026_LIGHT,
+    dark: WINTER_PRISM_2026_DARK,
   },
 ]
 

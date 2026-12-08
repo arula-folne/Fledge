@@ -9,12 +9,14 @@ use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-const DEFAULT_BG_FETCH: usize = 10;
+/// Minecraft 本体（ライブラリ・数千のアセット）の同時 DL 総数。
+/// 設定 `concurrentDownloads` は「同時に準備できるインスタンス数」なのでここには使わない。
+const DEFAULT_BG_FETCH: usize = 24;
 const DEFAULT_BG_IO: usize = 10;
-/// コンテンツ閲覧中の検索・UI を優先するため、対話 DL は控えめに
-const DEFAULT_INTERACTIVE_FETCH: usize = 2;
-/// 配置・展開などのディスク処理は直列寄りにして UI のカクつきを抑える
-const DEFAULT_INTERACTIVE_IO: usize = 1;
+/// コンテンツ導入・インスタンス作成用の並列 DL（検索 UI を塞がない範囲）
+const DEFAULT_INTERACTIVE_FETCH: usize = 6;
+/// 配置・展開。作成時の並列と両立できるよう 2
+const DEFAULT_INTERACTIVE_IO: usize = 2;
 
 /// Which workload class is requesting a permit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,10 +63,7 @@ impl ConcurrencyGate {
     }
 
     pub fn from_settings(settings: &Value) -> Arc<Self> {
-        let bg_fetch = settings
-            .get("concurrentDownloads")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(DEFAULT_BG_FETCH as u64) as usize;
+        let bg_fetch = DEFAULT_BG_FETCH;
         let bg_io = settings
             .get("maxWriteConcurrency")
             .and_then(|v| v.as_u64())

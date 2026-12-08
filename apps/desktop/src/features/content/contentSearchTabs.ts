@@ -20,31 +20,45 @@ const BROWSE_CATEGORY_ORDER: ContentCategory[] = [
 /** folne 公式カタログで扱う種別（現状は Mod） */
 const FOLNE_CATEGORY_ORDER: ContentCategory[] = ['mod']
 
+/** CurseForge で扱う種別（Modpack 作成は別途未対応だが閲覧は可） */
+const CURSEFORGE_CATEGORY_ORDER: ContentCategory[] = [
+  'mod',
+  'modpack',
+  'resourcepack',
+  'datapack',
+  'shader',
+]
+
 /**
  * コンテンツ検索のタブ。
  * UI では (配布元) (お気に入り) (カテゴリ…) の 3 楕円に分ける。
  */
+function categoryOrderForProvider(provider: ContentCatalogProviderId): ContentCategory[] {
+  switch (provider) {
+    case 'folne':
+      return FOLNE_CATEGORY_ORDER
+    case 'curseforge':
+      return CURSEFORGE_CATEGORY_ORDER
+    case 'all':
+    case 'modrinth':
+      return BROWSE_CATEGORY_ORDER
+  }
+}
+
 export function browsePageSearchTabs(
-  provider: ContentCatalogProviderId = 'modrinth',
+  provider: ContentCatalogProviderId = 'all',
 ): ContentSearchTab[] {
-  if (provider === 'folne') return ['favorites', ...FOLNE_CATEGORY_ORDER]
-  return ['favorites', ...BROWSE_CATEGORY_ORDER]
+  return ['favorites', ...categoryOrderForProvider(provider)]
 }
 
 /** インスタンスへのコンテンツ追加（ローダーで種別を制限。Modpack は閲覧・お気に入り用） */
 export function instanceBrowseSearchTabs(
   loader: Loader,
-  provider: ContentCatalogProviderId = 'modrinth',
+  provider: ContentCatalogProviderId = 'all',
 ): ContentSearchTab[] {
-  if (provider === 'folne') {
-    const allowed = new Set(contentCategoriesForLoader(loader))
-    if (!allowed.has('mod')) return ['favorites']
-    return ['favorites', 'mod']
-  }
   const allowed = new Set(contentCategoriesForLoader(loader))
-  const cats = BROWSE_CATEGORY_ORDER.filter(
-    (c) => c === 'modpack' || allowed.has(c),
-  )
+  const order = categoryOrderForProvider(provider)
+  const cats = order.filter((c) => c === 'modpack' || allowed.has(c))
   if (loader === 'vanilla') {
     return ['favorites', ...cats.filter((c) => allowed.has(c))]
   }

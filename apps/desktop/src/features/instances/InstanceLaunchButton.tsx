@@ -1,31 +1,36 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import { getFledgeUiScaleRoot } from '../../components/layout/fledgeUiScaleRoot'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
   IconAlertCircle,
+  IconLoader2,
   IconLogin,
   IconPlayerPlay,
   IconPlayerStop,
 } from '@tabler/icons-react'
 import { fledgeApi } from '../../api/fledgeApi'
 import { Button } from '../../components/ui/Button'
+import { Dialog } from '../../components/ui/Dialog'
+import { getLocalRect } from '../../components/layout/fledgeUiScaleRoot'
 import { formatProgressMessage } from '../launch/formatProgressMessage'
 import { formatLaunchErrorDisplay } from '../launch/formatLaunchErrorDisplay'
 import { startLogin } from '../auth/loginAction'
 import { sessionQueryOptions } from '../auth/sessionCache'
 import { useLaunchStore, useUiStore, useInstanceCreateStore } from '../../stores/appStores'
 import { useDebugStore } from '../../stores/debugStore'
-import {
-  LAUNCH_PROGRESS_SLOT,
-  LaunchProgressIndicator,
-} from './launchProgressUi'
+import { LAUNCH_PROGRESS_SLOT, LaunchProgressIndicator } from './launchProgressUi'
 
 type Props = {
   instanceId: string
   /** ボタンサイズ */
-  size?: 'default' | 'lg' | 'header' | 'sm' | 'icon'
+  size?: 'default' | 'lg' | 'header' | 'sm' | 'icon' | 'edge'
   className?: string
   /** false のときプログレス UI を描画しない（親が別行に配置する） */
   showProgress?: boolean
@@ -71,7 +76,7 @@ function BusyCapsuleRing({ children }: { children: ReactNode }) {
     const el = ref.current
     if (!el) return
     const update = () => {
-      const { width, height } = el.getBoundingClientRect()
+      const { width, height } = getLocalRect(el)
       if (width > 0 && height > 0) setBox({ w: width, h: height })
     }
     update()
@@ -157,8 +162,8 @@ export function InstanceLaunchProgress({
 
   const percent = showPreview
     ? 42
-    : progress?.percent ??
-      (progress && progress.total > 0 ? (progress.current / progress.total) * 100 : 0)
+    : (progress?.percent ??
+      (progress && progress.total > 0 ? (progress.current / progress.total) * 100 : 0))
 
   const message = showPreview
     ? t('launch.install.libraries')
@@ -231,8 +236,7 @@ export function InstanceLaunchButton({
     ? formatLaunchErrorDisplay(t, displayErrorKey, displayErrorDetail)
     : null
 
-  const busyInstalling =
-    creating || state === 'preparing' || state === 'launching'
+  const busyInstalling = creating || state === 'preparing' || state === 'launching'
 
   const hasAccount = Boolean(sessionAccount)
   // セッションにアカウントがあればログイン扱い（zustand 初期値 logged_out の誤判定を防ぐ）
@@ -243,8 +247,7 @@ export function InstanceLaunchButton({
     authStatus !== 'logging_in' &&
     state !== 'running'
 
-  const needsLogin =
-    !hasAccount || authStatus === 'expired' || authStatus === 'logging_in'
+  const needsLogin = !hasAccount || authStatus === 'expired' || authStatus === 'logging_in'
 
   const percent =
     progress?.percent ??
@@ -256,11 +259,12 @@ export function InstanceLaunchButton({
       : size === 'lg'
         ? 'min-w-36 px-6 py-2.5 text-base'
         : size === 'header'
-          ? 'min-h-11 min-w-[11rem] px-7 py-2.5 text-[15px] font-semibold'
+          ? 'min-h-[var(--detail-header-control,2.75rem)] min-w-[var(--detail-header-launch-min-w,11rem)] px-7 py-2.5 text-[length:var(--detail-header-launch-text,0.9375rem)] font-medium'
           : size === 'sm'
             ? 'min-w-0 shrink-0 px-3 py-1.5 text-xs'
             : ''
-  const iconSize = size === 'icon' ? 20 : size === 'sm' ? 16 : size === 'lg' || size === 'header' ? 18 : 16
+  const iconSize =
+    size === 'icon' ? 20 : size === 'sm' ? 16 : size === 'lg' || size === 'header' ? 18 : 16
   const playIconSize = size === 'icon' ? 20 : size === 'sm' ? 16 : size === 'header' ? 20 : 18
 
   const onPlay = async (e: React.MouseEvent) => {
@@ -399,116 +403,12 @@ export function InstanceLaunchButton({
   const previewProgress = progressPreview && state !== 'preparing' && state !== 'launching'
   const showError = Boolean(errorDisplay)
   const [errorOpen, setErrorOpen] = useState(false)
-  const [errorHover, setErrorHover] = useState(false)
-  const errorWrapRef = useRef<HTMLDivElement>(null)
-  const errorBtnRef = useRef<HTMLButtonElement>(null)
-  const errorTipRef = useRef<HTMLDivElement>(null)
-  const errorHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [errorPos, setErrorPos] = useState<{
-    top: number
-    left: number
-    width: number
-    maxHeight: number
-  } | null>(null)
-  const errorVisible = showError && (errorOpen || errorHover)
 
-  const setErrorHoverSoon = (next: boolean) => {
-    if (errorHoverTimer.current) {
-      clearTimeout(errorHoverTimer.current)
-      errorHoverTimer.current = null
-    }
-    if (next) {
-      setErrorHover(true)
-      return
-    }
-    errorHoverTimer.current = setTimeout(() => setErrorHover(false), 120)
-  }
-
+  // 新しいエラーが出たら中央ダイアログを自動表示（はみ出し防止・可読性）
   useEffect(() => {
-    return () => {
-      if (errorHoverTimer.current) clearTimeout(errorHoverTimer.current)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!errorOpen) return
-    const onDoc = (e: MouseEvent) => {
-      const target = e.target as Node
-      if (errorWrapRef.current?.contains(target) || errorTipRef.current?.contains(target)) return
-      setErrorOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [errorOpen])
-
-  useEffect(() => {
-    if (!showError) {
-      setErrorOpen(false)
-      setErrorHover(false)
-    }
-  }, [showError])
-
-  useLayoutEffect(() => {
-    if (!errorVisible) {
-      setErrorPos(null)
-      return
-    }
-    const pad = 8
-    const gap = 8
-    const update = () => {
-      const btn = errorBtnRef.current
-      if (!btn) return
-      const root = getFledgeUiScaleRoot()
-      const rootRect = root.getBoundingClientRect()
-      const zoomRaw = Number.parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue('--fledge-content-zoom'),
-      )
-      const zoom =
-        Number.isFinite(zoomRaw) && zoomRaw > 0
-          ? zoomRaw
-          : Number.parseFloat(getComputedStyle(root).zoom) || 1
-      const toLocalX = (viewportX: number) => (viewportX - rootRect.left) / zoom
-      const toLocalY = (viewportY: number) => (viewportY - rootRect.top) / zoom
-      const localW = root.clientWidth || window.innerWidth / zoom
-      const localH = root.clientHeight || window.innerHeight / zoom
-
-      const rect = btn.getBoundingClientRect()
-      const btnRight = toLocalX(rect.right)
-      const btnTop = toLocalY(rect.top)
-      const btnBottom = toLocalY(rect.bottom)
-
-      const width = Math.min(360, Math.max(200, localW - pad * 2))
-      let left = btnRight - width
-      left = Math.max(pad, Math.min(left, localW - width - pad))
-
-      const tip = errorTipRef.current
-      const preferredMax = Math.min(localH * 0.5, 320)
-      const spaceBelow = Math.max(0, localH - btnBottom - gap - pad)
-      const spaceAbove = Math.max(0, btnTop - gap - pad)
-      const estimated = tip?.offsetHeight ?? Math.min(140, preferredMax)
-      const placeAbove =
-        (estimated <= spaceAbove && spaceAbove >= 96) || spaceAbove > spaceBelow
-      const avail = placeAbove ? spaceAbove : spaceBelow
-      const maxHeight = Math.max(96, Math.min(preferredMax, avail || preferredMax))
-      const height = tip ? Math.min(tip.offsetHeight, maxHeight) : Math.min(140, maxHeight)
-
-      let top = placeAbove ? btnTop - gap - height : btnBottom + gap
-      top = Math.max(pad, Math.min(top, localH - pad - height))
-      setErrorPos({ top, left, width, maxHeight })
-    }
-    update()
-    const raf = requestAnimationFrame(() => {
-      update()
-      requestAnimationFrame(update)
-    })
-    window.addEventListener('scroll', update, true)
-    window.addEventListener('resize', update)
-    return () => {
-      cancelAnimationFrame(raf)
-      window.removeEventListener('scroll', update, true)
-      window.removeEventListener('resize', update)
-    }
-  }, [errorVisible, errorDisplay?.summary, errorDisplay?.detail])
+    if (showError) setErrorOpen(true)
+    else setErrorOpen(false)
+  }, [showError, displayErrorKey, displayErrorDetail])
 
   // スタートボタン（icon/sm は size-10）の約 2/3
   const errorBtnClass =
@@ -521,68 +421,132 @@ export function InstanceLaunchButton({
     size === 'icon' || size === 'sm' ? 14 : size === 'header' || size === 'lg' ? 16 : 14
 
   const errorButton = showError ? (
-    <div
-      ref={errorWrapRef}
-      className="relative flex shrink-0 items-center"
-      onMouseEnter={() => setErrorHoverSoon(true)}
-      onMouseLeave={() => setErrorHoverSoon(false)}
-    >
+    <>
       <button
-        ref={errorBtnRef}
         type="button"
         className={[
           'inline-flex shrink-0 items-center justify-center rounded-full border border-[color-mix(in_srgb,var(--color-danger)_35%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_14%,transparent)] text-[var(--color-danger)] transition hover:bg-[color-mix(in_srgb,var(--color-danger)_24%,transparent)]',
           errorBtnClass,
         ].join(' ')}
         aria-label={t('launch.error.showDetails')}
-        aria-expanded={errorVisible}
+        aria-expanded={errorOpen}
         onClick={(e: ReactMouseEvent) => {
           stop(e)
-          setErrorOpen((v) => !v)
+          setErrorOpen(true)
         }}
       >
         <IconAlertCircle size={errorIconSize} stroke={2} aria-hidden />
       </button>
-      {errorVisible && errorPos
-        ? createPortal(
-            <div
-              ref={errorTipRef}
-              role="tooltip"
-              className="pointer-events-auto fixed z-[200] overflow-y-auto overflow-x-hidden rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 text-xs leading-relaxed shadow-md"
-              style={{
-                top: errorPos.top,
-                left: errorPos.left,
-                width: errorPos.width,
-                maxHeight: errorPos.maxHeight,
-              }}
-              onClick={stop}
-              onMouseEnter={() => setErrorHoverSoon(true)}
-              onMouseLeave={() => setErrorHoverSoon(false)}
-            >
-              <p className="break-words font-medium text-[var(--color-danger)]">
-                {errorDisplay!.summary}
+      <Dialog
+        open={errorOpen}
+        onClose={() => setErrorOpen(false)}
+        title={t('launch.error.title')}
+        size="md"
+        scrollable
+        footer={
+          <Button type="button" variant="primary" onClick={() => setErrorOpen(false)}>
+            {t('common.close')}
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          <p className="break-words text-base font-medium leading-relaxed text-[var(--color-danger)]">
+            {errorDisplay!.summary}
+          </p>
+          {errorDisplay!.detail ? (
+            <div className="space-y-2 border-t border-[var(--color-border)] pt-4">
+              <p className="text-sm font-medium text-[var(--color-text-muted)]">
+                {t('launch.error.causeLabel')}
               </p>
-              {errorDisplay!.detail ? (
-                <div className="mt-2 space-y-1 border-t border-[var(--color-border)] pt-2">
-                  <p className="text-[10px] font-medium text-[var(--color-text-muted)]">
-                    {t('launch.error.causeLabel')}
-                  </p>
-                  <pre className="max-w-full whitespace-pre-wrap break-words font-mono text-[11px] leading-snug text-[var(--color-text)]">
-                    {errorDisplay!.detail}
-                  </pre>
-                </div>
-              ) : null}
-            </div>,
-            getFledgeUiScaleRoot(),
-          )
-        : null}
-    </div>
+              <pre className="max-h-[min(calc(40*var(--ui-vh)),18rem)] max-w-full overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-md)] bg-[color-mix(in_srgb,var(--color-bg)_80%,transparent)] p-3 font-mono text-sm leading-relaxed text-[var(--color-text)]">
+                {errorDisplay!.detail}
+              </pre>
+            </div>
+          ) : null}
+        </div>
+      </Dialog>
+    </>
   ) : null
+
+  // edge: カードの右端いっぱいを占める縦長の開始ボタン。左の縁が斜め（◢■ の形）。
+  // 親が幅・高さを決める。状態（準備中 / 実行中 / ログインが必要）は色とアイコンで切り替える
+  if (size === 'edge') {
+    const mode = busyInstalling
+      ? 'busy'
+      : state === 'running'
+        ? 'stop'
+        : needsLogin
+          ? 'login'
+          : 'play'
+    const label =
+      mode === 'busy'
+        ? t('content.creatingInstance')
+        : mode === 'stop'
+          ? t('home.killGame')
+          : mode === 'login'
+            ? t('auth.loginShort')
+            : t('home.play')
+    const disabled =
+      mode === 'busy' ||
+      (mode === 'play' && !canPlay) ||
+      (mode === 'login' && authStatus === 'logging_in')
+    const tone =
+      mode === 'busy'
+        ? 'bg-[var(--color-surface)] text-[var(--color-text-muted)]'
+        : mode === 'stop'
+          ? 'bg-[var(--color-danger)] text-white hover:bg-[color-mix(in_srgb,var(--color-danger)_88%,white)]'
+          : 'bg-[var(--color-accent)] text-[var(--color-on-accent)] hover:bg-[color-mix(in_srgb,var(--color-accent)_88%,white)]'
+    const onClick = (e: React.MouseEvent) => {
+      if (mode === 'play') {
+        void onPlay(e)
+      } else if (mode === 'stop') {
+        stop(e)
+        void fledgeApi.launch.kill(sessionId)
+      } else if (mode === 'login') {
+        stop(e)
+        void startLogin(queryClient)
+      }
+    }
+    return (
+      <div
+        data-fledge-tutorial="tutorial-home-launch"
+        className="relative size-full"
+        onClick={stop}
+      >
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={label}
+          aria-busy={mode === 'busy' || undefined}
+          onClick={onClick}
+          className={[
+            'grid size-full place-items-center pl-3 outline-none transition-colors',
+            '[clip-path:polygon(2rem_0,100%_0,100%_100%,0_100%)]',
+            'focus-visible:shadow-[inset_0_0_0_3px_var(--color-on-accent)]',
+            tone,
+            disabled && mode !== 'busy' ? 'opacity-50' : '',
+          ].join(' ')}
+        >
+          {mode === 'busy' ? (
+            <IconLoader2 size={26} stroke={1.75} aria-hidden className="motion-safe:animate-spin" />
+          ) : mode === 'stop' ? (
+            <IconPlayerStop size={26} stroke={1.75} aria-hidden />
+          ) : mode === 'login' ? (
+            <IconLogin size={26} stroke={1.75} aria-hidden />
+          ) : (
+            <IconPlayerPlay size={28} stroke={1.75} aria-hidden />
+          )}
+        </button>
+        {errorButton ? <div className="absolute right-1.5 top-1.5">{errorButton}</div> : null}
+      </div>
+    )
+  }
 
   // icon/sm は円リング、header/lg は楕円縁リング
 
   return (
     <div
+      data-fledge-tutorial={size === 'icon' || size === 'sm' ? 'tutorial-home-launch' : undefined}
       className={
         size === 'icon' || size === 'sm'
           ? 'flex shrink-0 items-center gap-1.5 self-center'

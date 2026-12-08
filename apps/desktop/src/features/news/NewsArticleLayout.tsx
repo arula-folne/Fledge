@@ -21,15 +21,19 @@ export function NewsArticleLayout({
   compact = false,
 }: Props) {
   return (
-    <div className={mode === 'preview' ? 'flex flex-col gap-[var(--news-preview-gap)]' : 'flex flex-col gap-2'}>
+    <div
+      className={
+        mode === 'preview' ? 'flex flex-col gap-[var(--news-preview-gap)]' : 'flex flex-col gap-2'
+      }
+    >
       {category ? <NewsCategoryBadge category={category} className="self-start" /> : null}
       <h3
         className={
           mode === 'full'
             ? compact
-              ? 'news-card-title text-base font-semibold leading-snug text-[var(--color-text)]'
-              : 'news-card-title text-lg font-semibold leading-snug text-[var(--color-text)]'
-            : 'news-card-title text-[length:var(--news-preview-title)] font-semibold leading-snug text-[var(--color-text)]'
+              ? 'news-card-title text-base font-medium leading-snug text-[var(--color-text)]'
+              : 'news-card-title text-lg font-medium leading-snug text-[var(--color-text)]'
+            : 'news-card-title text-[length:var(--news-preview-title)] font-medium leading-snug text-[var(--color-text)]'
         }
       >
         {title}

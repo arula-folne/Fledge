@@ -15,6 +15,7 @@ Fledge は [Cursor](https://cursor.com) を使って制作しています。
 | [@tabler/icons-react](https://github.com/tabler/tabler-icons) | UI アイコン | MIT |
 | [Modrinth API](https://docs.modrinth.com/) | コンテンツ検索・インストール | Modrinth 利用規約 |
 | Modrinth Crowdin 翻訳 (`packages/i18n/src/modrinth/tag-categories.json`) | カテゴリタグの多言語表示名 | Modrinth / Crowdin 由来データ |
+| [modrinth-sandbox](https://github.com/modrinth/code)（ベンダー: `crates/modrinth-sandbox`） | Minecraft 起動プロセスの OS サンドボックス（任意・既定オフ） | MIT / Apache-2.0 |
 
 ## 他ランチャーとの関係
 

@@ -12,7 +12,7 @@ GitHub リポジトリ向けの実装仕様です。アプリ紹介・機能の�
 ## 1. 位置づけ
 
 Fledge は Minecraft Java Edition 用の非公式デスクトップランチャーです。  
-バージョン **Ver.0.7.3**。製品 ID は `net.folne.fledge`。  
+バージョン **Ver.0.8.0**。製品 ID は `net.folne.fledge`。  
 **対応環境は Windows 11 のみ**です。
 
 製品方針:
@@ -174,7 +174,7 @@ Modpack 同梱の `options.txt` より、初回起動時の Fledge パッチを�
 
 ## 9. コンテンツ
 
-現状のプロバイダは **Modrinth のみ**（CurseForge 連携は無効化済み）。
+プロバイダは **Modrinth** / **folne** / **CurseForge**（`FLEDGE_CURSEFORGE_API_KEY` 設定時）。API キーは Rust バックエンドのみが扱い、UI へは渡さない。
 
 カテゴリと配置:
 
@@ -254,7 +254,7 @@ Modpack 同梱の `options.txt` より、初回起動時の Fledge パッチを�
 
 README の製品説明と実装の差です。
 
-- CurseForge なし（Modrinth のみ）
+- CurseForge は API キー（環境変数）必須。キーはクライアント UI に露出しない
 - サーバー向け **プラグイン** の導入は非対応（探索に出てもインストール不可）
 - インスタンス丸ごとの ZIP バックアップはなし（`.mrpack` エクスポートはある。アプリ設定は `option.flg`）
 - 対応 OS は **Windows 11 のみ**（配布は Tauri NSIS / win32-x64）

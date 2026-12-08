@@ -10,8 +10,8 @@ type Props = {
 /** 数字スロット数（… 含む）。総ページ数に関係なく常にこの個数分の幅を確保する */
 const PAGE_SLOT_COUNT = 7
 /** 各円ボタンの固定サイズ（桁が増えてもレイアウトが伸びない） */
-const PAGE_SLOT_PX = 32
-const PAGE_SLOT_GAP_PX = 2
+const PAGE_SLOT_PX = 40
+const PAGE_SLOT_GAP_PX = 6
 
 /**
  * 総ページが多いときは常に 7 スロット（数字 or …）を返し、
@@ -33,20 +33,20 @@ function pageItems(current: number, total: number): Array<number | 'gap' | 'empt
 }
 
 const circleBtn =
-  'inline-flex shrink-0 items-center justify-center rounded-full text-sm leading-none tabular-nums transition-colors disabled:opacity-40'
+  'inline-flex shrink-0 items-center justify-center rounded-full text-[15px] leading-none tabular-nums transition-colors disabled:opacity-40'
 
 export function PageNav({ page, pageCount, onChange }: Props) {
   const { t } = useTranslation()
   const total = Math.max(1, pageCount)
   const current = Math.min(total, Math.max(1, page))
   const slotStyle = { width: PAGE_SLOT_PX, height: PAGE_SLOT_PX, minWidth: PAGE_SLOT_PX }
-  const chevronSize = 18
+  const chevronSize = 20
   const items = pageItems(current, total)
   const navWidth = (PAGE_SLOT_COUNT + 2) * (PAGE_SLOT_PX + PAGE_SLOT_GAP_PX) - PAGE_SLOT_GAP_PX
 
   return (
     <nav
-      className="flex shrink-0 items-center justify-between"
+      className="flex shrink-0 items-center justify-between py-0.5"
       aria-label={t('content.pager')}
       style={{ width: navWidth, gap: PAGE_SLOT_GAP_PX }}
     >

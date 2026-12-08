@@ -14,7 +14,7 @@ type Props = {
   scrollable?: boolean
   /** 副題（日付など） */
   subtitle?: string
-  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'full'
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'full'
   /** 背景のぼかし強度（lighter は背面の文字がうっすら見える） */
   backdrop?: 'default' | 'soft' | 'lighter'
   /** false のとき Esc / 背景 / × で閉じない（確認ダイアログ向け） */
@@ -57,12 +57,14 @@ export function Dialog({
 }: Props) {
   const { t } = useTranslation()
   const full = size === 'full'
+  /** 見出し・余白を大きめにするサイズ */
+  const large = size === 'lg' || size === 'xl' || size === '2xl'
   const backdropClass =
     backdrop === 'lighter'
       ? 'bg-black/5 backdrop-blur-[2px]'
       : backdrop === 'soft'
         ? 'bg-black/25 backdrop-blur-sm'
-        : 'bg-black/45 backdrop-blur-md'
+        : 'bg-black/50 backdrop-blur-sm'
   const sizeClass = full
     ? 'h-full max-h-none max-w-none rounded-none border-0 shadow-none'
     : size === 'xs'
@@ -73,7 +75,9 @@ export function Dialog({
           ? 'max-w-2xl'
           : size === 'xl'
             ? 'max-w-3xl'
-            : 'max-w-lg'
+            : size === '2xl'
+              ? 'max-w-5xl'
+              : 'max-w-lg'
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const fill = full || scrollable || fixedHeight
@@ -81,10 +85,10 @@ export function Dialog({
     ? 'h-full'
     : fixedHeight
       ? scrollable
-        ? 'h-[min(85vh,44rem)]'
-        : 'h-[min(80vh,40rem)]'
+        ? 'h-[min(calc(85*var(--ui-vh)),44rem)]'
+        : 'h-[min(calc(80*var(--ui-vh)),40rem)]'
       : scrollable
-        ? 'max-h-[min(85vh,48rem)]'
+        ? 'max-h-[min(calc(85*var(--ui-vh)),48rem)]'
         : ''
 
   useEffect(() => {
@@ -139,9 +143,7 @@ export function Dialog({
         aria-labelledby={titleId}
         className={[
           'relative z-10 flex w-full flex-col overflow-hidden bg-[var(--color-surface)] text-[var(--color-text)]',
-          full
-            ? ''
-            : 'rounded-[var(--radius-lg)] border border-[var(--color-border)] shadow-xl',
+          full ? '' : 'rounded-[var(--radius-lg)] border border-[var(--color-border)] shadow-xl',
           sizeClass,
           heightClass,
           panelClassName,
@@ -156,7 +158,7 @@ export function Dialog({
               ? 'px-3 py-2'
               : size === 'sm'
                 ? 'px-3.5 py-2.5'
-                : size === 'lg' || size === 'xl'
+                : large
                   ? 'px-6 py-4'
                   : full
                     ? 'px-6 py-3.5'
@@ -168,12 +170,12 @@ export function Dialog({
               id={titleId}
               className={
                 compact || size === 'xs'
-                  ? 'text-xs font-semibold'
+                  ? 'text-xs font-medium'
                   : size === 'sm'
-                    ? 'text-sm font-semibold'
-                    : size === 'lg' || size === 'xl'
-                      ? 'text-lg font-semibold leading-snug'
-                      : 'text-base font-semibold'
+                    ? 'text-sm font-medium'
+                    : large
+                      ? 'text-lg font-medium leading-snug'
+                      : 'text-base font-medium'
               }
             >
               {title}
@@ -182,7 +184,7 @@ export function Dialog({
               <p
                 className={[
                   'mt-1 text-[var(--color-text-muted)]',
-                  size === 'lg' || size === 'xl' ? 'text-sm' : 'text-xs',
+                  large ? 'text-sm' : 'text-xs',
                 ].join(' ')}
               >
                 {subtitle}
@@ -218,7 +220,7 @@ export function Dialog({
                     ? 'px-3 py-2'
                     : size === 'sm'
                       ? 'px-3.5 py-3'
-                      : size === 'lg' || size === 'xl'
+                      : large
                         ? 'px-6 py-5'
                         : full
                           ? 'px-6 py-4'
@@ -240,7 +242,7 @@ export function Dialog({
           <div
             className={[
               'flex shrink-0 justify-end gap-2 border-t border-[var(--color-border)]',
-              compact ? 'px-3 py-2' : size === 'lg' || size === 'xl' ? 'px-6 py-4' : 'px-5 py-3',
+              compact ? 'px-3 py-2' : large ? 'px-6 py-4' : 'px-5 py-3',
             ].join(' ')}
           >
             {footer}

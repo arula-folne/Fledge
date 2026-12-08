@@ -51,6 +51,7 @@ export default function InstanceContentBrowsePage({ mode }: Props) {
 
   const backFromProject = useCallback(() => {
     if (browseMode) {
+      // 詳細は push 済み。クエリを外して探索一覧へ戻す（インスタンス詳細／ホームへは行かない）
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev)
@@ -61,8 +62,13 @@ export default function InstanceContentBrowsePage({ mode }: Props) {
       )
       return
     }
+    // インストール済みからの詳細は、来た経路（一覧）へ1つ戻る
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      navigate(-1)
+      return
+    }
     goDetail()
-  }, [browseMode, goDetail, setSearchParams])
+  }, [browseMode, goDetail, navigate, setSearchParams])
 
   if (instanceQuery.isPending) {
     return (

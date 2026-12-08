@@ -1,0 +1,12 @@
+---
+description: Fledge の書体（Outfit + Noto Sans JP）と文字の太さ（Regular / Medium のみ）
+alwaysApply: true
+---
+
+# 書体と文字の太さ
+
+- 書体は `globals.css` の `--font-sans`（英数字は Outfit、それ以外は Noto Sans JP。どちらも `@fontsource-variable` で同梱）。個別に `font-family` を変えない（等幅の `font-mono` は可）。
+- 文字の太さは **Regular（`font-normal` / 400）か Medium（`font-medium` / 500）だけ**。
+  - `font-semibold` / `font-bold` / `font-extrabold` / `font-black`、CSS の `font-weight: 600` 以上は使わない。
+  - 目立たせたいときは太さではなく、大きさ・色で差を付ける。
+- 小さく縮めて描く文字（`zoom` を掛けるカードなど）に `tracking-tight` などの字詰めを付けない（潰れて読みにくくなる）。

@@ -40,7 +40,9 @@ import { useTranslation } from 'react-i18next'
 import { EMPTY_MINECRAFT_INITIAL_SETTINGS, type MinecraftInitialSettings } from '@fledge/shared'
 import { MINECRAFT_LANGUAGES } from '../../data/minecraftLanguages'
 import type { SettingsSearchItemId } from '../../features/settings/settingsSearch'
+import { getFledgeUiZoom, viewportToLocalPx } from '../layout/fledgeUiScaleRoot'
 import { Button } from '../ui/Button'
+import { SlidingPillTabs } from '../ui/SlidingPillTabs'
 import { MinecraftKeybindsDialog } from './MinecraftKeybindsDialog'
 
 type Props = {
@@ -92,7 +94,12 @@ type SettingIcon = ComponentType<{ size?: number; stroke?: number; className?: s
 function SettingLabel({ icon: Icon, children }: { icon: SettingIcon; children: ReactNode }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <Icon size={18} stroke={1.7} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />
+      <Icon
+        size={18}
+        stroke={1.7}
+        className="shrink-0 text-[var(--color-text-muted)]"
+        aria-hidden
+      />
       <span className="min-w-0 text-sm font-medium text-[var(--color-text)]">{children}</span>
     </span>
   )
@@ -175,33 +182,35 @@ function LanguageSelect({
           />
           <ul role="listbox" className="max-h-64 overflow-y-auto py-1">
             {options.length === 0 ? (
-              <li className="px-3 py-2 text-sm text-[var(--color-text-muted)]">{labels.langEmpty}</li>
+              <li className="px-3 py-2 text-sm text-[var(--color-text-muted)]">
+                {labels.langEmpty}
+              </li>
             ) : (
               options.map((item) => {
-              const selected = (item.value === '' && value === null) || item.value === value
-              return (
-                <li key={item.value || 'default'}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={[
-                      'flex w-full px-3 py-2 text-left text-sm',
-                      selected
-                        ? 'bg-[var(--color-selection-soft)] font-medium text-[var(--color-selection)]'
-                        : 'text-[var(--color-text)] hover:bg-[var(--color-hover)]',
-                    ].join(' ')}
-                    onClick={() => {
-                      onChange(item.value || null)
-                      setOpen(false)
-                      setQuery('')
-                    }}
-                  >
-                    {item.label}
-                  </button>
-                </li>
-              )
-            })
+                const selected = (item.value === '' && value === null) || item.value === value
+                return (
+                  <li key={item.value || 'default'}>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={[
+                        'flex w-full px-3 py-2 text-left text-sm',
+                        selected
+                          ? 'bg-[var(--color-selection-soft)] font-medium text-[var(--color-selection)]'
+                          : 'text-[var(--color-text)] hover:bg-[var(--color-hover)]',
+                      ].join(' ')}
+                      onClick={() => {
+                        onChange(item.value || null)
+                        setOpen(false)
+                        setQuery('')
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  </li>
+                )
+              })
             )}
           </ul>
         </div>
@@ -222,7 +231,8 @@ function valueFromClientX(
   step: number,
 ) {
   const rect = track.getBoundingClientRect()
-  const pad = 8
+  // rect は見た目の px。余白 8px は zoom 配下のローカル px なので見た目に直して引く
+  const pad = 8 * getFledgeUiZoom()
   const inner = Math.max(1, rect.width - pad * 2)
   const t = (clientX - rect.left - pad) / inner
   const raw = min + clamp(t, 0, 1) * (max - min)
@@ -232,11 +242,6 @@ function valueFromClientX(
 
 function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t
-}
-
-function mixCssColor(from: string, to: string, t: number) {
-  const pct = Math.round(clamp(t, 0, 1) * 100)
-  return `color-mix(in srgb, ${from} ${100 - pct}%, ${to} ${pct}%)`
 }
 
 /** これ未満の移動は短押し。手ブレで隣へ飛ばないようにする。 */
@@ -261,8 +266,10 @@ function nearestChoiceIndex(
     ) {
       return i
     }
-    const dx = clientX < rect.left ? rect.left - clientX : clientX > rect.right ? clientX - rect.right : 0
-    const dy = clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0
+    const dx =
+      clientX < rect.left ? rect.left - clientX : clientX > rect.right ? clientX - rect.right : 0
+    const dy =
+      clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0
     const dist = dx * dx + dy * dy
     if (dist < best.dist) best = { index: i, dist }
   }
@@ -407,12 +414,6 @@ function useChoicePointerHandlers(opts: {
   }
 }
 
-const BOOL_PILL = {
-  default: { bg: 'var(--color-surface)', text: 'var(--color-text)' },
-  on: { bg: 'rgb(125, 211, 252)', text: 'rgb(12, 74, 110)' },
-  off: { bg: 'rgb(156, 163, 175)', text: 'rgb(31, 41, 55)' },
-} as const
-
 function NullableBoolRow({
   icon,
   label,
@@ -426,174 +427,32 @@ function NullableBoolRow({
   onChange: (next: boolean | null) => void
   labels: Props['labels']
 }) {
-  const buttonRefs = useRef<Partial<Record<keyof typeof BOOL_PILL, HTMLButtonElement | null>>>({})
-  const [localValue, setLocalValue] = useState(value)
-  const [pill, setPill] = useState<{ left: number; width: number; color: string }>({
-    left: 2,
-    width: 0,
-    color: BOOL_PILL.default.bg,
-  })
-  const options: Array<{
-    id: keyof typeof BOOL_PILL
-    text: string
-    next: boolean | null
-  }> = [
-    { id: 'default', text: labels.mcDefault, next: null },
-    { id: 'on', text: labels.on, next: true },
-    { id: 'off', text: labels.off, next: false },
-  ]
-  const selectedId: keyof typeof BOOL_PILL =
-    localValue === null ? 'default' : localValue ? 'on' : 'off'
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
-  const liveRef = useRef(localValue)
-  liveRef.current = localValue
-
-  const buttons = () => options.map((opt) => buttonRefs.current[opt.id])
-
-  const commitIndex = (index: number) => {
-    const next = options[index]?.next
-    if (next === undefined) return
-    if (Object.is(next, liveRef.current)) return
-    liveRef.current = next
-    setLocalValue(next)
-    onChangeRef.current(next)
-  }
-
-  const snapPill = (index: number) => {
-    const button = buttons()[index]
-    const option = options[index]
-    if (!button || !option) return
-    setPill({
-      left: button.offsetLeft,
-      width: button.offsetWidth,
-      color: BOOL_PILL[option.id].bg,
-    })
-  }
-
-  const followPointer = (clientX: number, clientY: number) => {
-    const layout = choicePillFromPointer(buttons(), clientX, clientY)
-    if (!layout) return
-    const from = options[layout.from]
-    const to = options[layout.to]
-    if (!from || !to) return
-    setPill({
-      left: layout.left,
-      width: layout.width,
-      color: mixCssColor(BOOL_PILL[from.id].bg, BOOL_PILL[to.id].bg, layout.t),
-    })
-    const index = nearestChoiceIndex(buttons(), clientX, clientY)
-    if (index != null) commitIndex(index)
-  }
-
-  const { dragging, capturingRef, draggingRef, onPointerDown, onPointerMove, finishPointer } =
-    useChoicePointerHandlers({
-      hitIndex: (x, y) => nearestChoiceIndex(buttons(), x, y),
-      commitIndex,
-      snapIndex: snapPill,
-      followPointer,
-    })
-
-  useEffect(() => {
-    if (capturingRef.current) return
-    setLocalValue(value)
-  }, [capturingRef, value])
-
-  useLayoutEffect(() => {
-    const button = buttonRefs.current[selectedId]
-    if (!button) return
-    setPill({
-      left: button.offsetLeft,
-      width: button.offsetWidth,
-      color: BOOL_PILL[selectedId].bg,
-    })
-  }, [])
-
-  useEffect(() => {
-    if (draggingRef.current) return
-    const button = buttonRefs.current[selectedId]
-    if (!button) return
-    setPill({
-      left: button.offsetLeft,
-      width: button.offsetWidth,
-      color: BOOL_PILL[selectedId].bg,
-    })
-  }, [draggingRef, selectedId, labels.mcDefault, labels.on, labels.off])
-
+  const activeId = value === null ? 'default' : value ? 'on' : 'off'
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <SettingLabel icon={icon}>{label}</SettingLabel>
-      <div
-        role="radiogroup"
+      <SlidingPillTabs
+        size="sm"
+        framed={false}
         aria-label={label}
-        className={[
-          'relative flex shrink-0 touch-none select-none overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] p-0.5',
-          dragging ? 'cursor-grabbing' : 'cursor-pointer',
-        ].join(' ')}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={finishPointer}
-        onPointerCancel={finishPointer}
-      >
-        <div
-          aria-hidden
-          className={[
-            'pointer-events-none absolute top-0.5 bottom-0.5 rounded-[calc(var(--radius-sm)-2px)] shadow-sm',
-            dragging
-              ? ''
-              : 'transition-[left,width,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-          ].join(' ')}
-          style={{
-            left: pill.left,
-            width: pill.width,
-            backgroundColor: pill.color,
-          }}
-        />
-        {options.map((opt) => {
-          const selected = opt.id === selectedId
-          return (
-            <button
-              key={opt.id}
-              ref={(el) => {
-                buttonRefs.current[opt.id] = el
-              }}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              tabIndex={selected ? 0 : -1}
-              className={[
-                'relative z-10 min-h-8 whitespace-nowrap py-2 text-xs font-medium leading-none transition-colors duration-150',
-                opt.id === 'default' ? 'min-w-[4.5rem] px-3' : 'min-w-[3rem] px-3',
-                selected ? '' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]',
-              ].join(' ')}
-              style={selected ? { color: BOOL_PILL[opt.id].text } : undefined}
-              onClick={() => commitIndex(options.findIndex((item) => item.id === opt.id))}
-              onKeyDown={(e) => {
-                const current = options.findIndex((item) => item.id === selectedId)
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                  e.preventDefault()
-                  const dir = e.key === 'ArrowLeft' ? -1 : 1
-                  const next = options[clamp(current + dir, 0, options.length - 1)]
-                  if (next) onChange(next.next)
-                }
-              }}
-            >
-              {opt.text}
-            </button>
-          )
-        })}
-      </div>
+        activeId={activeId}
+        onChange={(id) => {
+          if (id === 'default') onChange(null)
+          else if (id === 'on') onChange(true)
+          else onChange(false)
+        }}
+        items={[
+          { id: 'default', label: labels.mcDefault },
+          { id: 'on', label: labels.on },
+          { id: 'off', label: labels.off },
+        ]}
+        className="rounded-full border border-[var(--color-border)] bg-[color-mix(in_srgb,var(--color-surface)_48%,transparent)] p-1 shadow-[inset_0_1px_0_color-mix(in_srgb,white_8%,transparent)]"
+      />
     </div>
   )
 }
 
-function ResetButton({
-  label,
-  onClick,
-}: {
-  label: string
-  onClick: () => void
-}) {
+function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -697,7 +556,7 @@ function SliderRow({
         </span>
         <span
           className={[
-            'shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums tracking-tight',
+            'shrink-0 whitespace-nowrap text-sm font-medium tabular-nums tracking-tight',
             display === null ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text)]',
           ].join(' ')}
         >
@@ -979,7 +838,7 @@ function scrollToSectionEl(el: HTMLElement, offsetTop = 8) {
     0,
     Math.min(
       scroller.scrollHeight - scroller.clientHeight,
-      elRect.top - scrollerRect.top + scroller.scrollTop - offsetTop,
+      viewportToLocalPx(elRect.top - scrollerRect.top) + scroller.scrollTop - offsetTop,
     ),
   )
   scroller.scrollTo({ top, behavior: 'smooth' })
@@ -1004,16 +863,21 @@ function Group({
     <div
       id={`mc-initial-${sectionId}`}
       ref={sectionRef}
-      className="scroll-mt-2 space-y-4 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)]/75 p-4"
+      className="scroll-mt-3 space-y-4 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-bg)]/75 p-5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight text-[var(--color-text)]">
-          <Icon size={18} stroke={1.7} className="shrink-0 text-[var(--color-text-muted)]" aria-hidden />
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="flex min-w-0 items-center gap-2.5 text-base font-medium leading-snug tracking-tight text-[var(--color-text)]">
+          <Icon
+            size={18}
+            stroke={1.7}
+            className="shrink-0 text-[var(--color-text-muted)]"
+            aria-hidden
+          />
           {title}
         </h3>
         {headerAction ? <div className="shrink-0">{headerAction}</div> : null}
       </div>
-      <div className="space-y-4">{children}</div>
+      <div className="space-y-5">{children}</div>
     </div>
   )
 }
@@ -1027,14 +891,12 @@ export function MinecraftInitialSettingsPanel({
 }: Props) {
   const { t } = useTranslation()
   const current = { ...EMPTY_MINECRAFT_INITIAL_SETTINGS, ...value, keybinds: value.keybinds ?? {} }
-  const patch = (partial: Partial<MinecraftInitialSettings>) =>
-    onChange({ ...current, ...partial })
+  const patch = (partial: Partial<MinecraftInitialSettings>) => onChange({ ...current, ...partial })
   const [keybindsOpen, setKeybindsOpen] = useState(false)
   const navRef = useRef<HTMLDivElement>(null)
   const sectionRefs = useRef<Partial<Record<InitialSectionId, HTMLDivElement | null>>>({})
   const searching = searchQuery.trim().length > 0
-  const show = (id: SettingsSearchItemId) =>
-    !searching || !isItemVisible || isItemVisible(id)
+  const show = (id: SettingsSearchItemId) => !searching || !isItemVisible || isItemVisible(id)
 
   const gameVisible =
     show('mc.lang') ||
@@ -1084,424 +946,434 @@ export function MinecraftInitialSettingsPanel({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
       {!searching ? (
-      <p className="shrink-0 text-xs leading-relaxed text-[var(--color-text-muted)]">{labels.hint}</p>
+        <p className="shrink-0 text-sm leading-relaxed text-[var(--color-text-muted)]">
+          {labels.hint}
+        </p>
       ) : null}
 
       {sections.length > 0 ? (
-      <div
-        ref={navRef}
-        className="flex shrink-0 flex-wrap gap-2"
-        role="navigation"
-        aria-label={t('settings.minecraftInitial.sectionNav')}
-      >
-        {sections.map(({ id, label, icon: Icon }) => (
-          <Button
-            key={id}
-            type="button"
-            variant="secondary"
-            className="!rounded-full !px-3.5 !py-1.5 text-xs shadow-none"
-            onClick={() => scrollToSection(id)}
-          >
-            <Icon size={15} stroke={1.7} aria-hidden />
-            {label}
-          </Button>
-        ))}
-      </div>
-      ) : null}
-
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden pr-1 overscroll-contain">
-      {gameVisible ? (
-      <Group
-        sectionId="game"
-        sectionRef={(node) => {
-          sectionRefs.current.game = node
-        }}
-        title={labels.game}
-        icon={IconDeviceGamepad2}
-        headerAction={
-          !searching ? (
-          <Button
-            type="button"
-            variant="secondary"
-            className="!px-2.5 !py-1.5 text-xs"
-            onClick={() => onChange({ ...EMPTY_MINECRAFT_INITIAL_SETTINGS })}
-          >
-            {t('settings.minecraftInitial.resetAll')}
-          </Button>
-          ) : null
-        }
-      >
-        {show('mc.lang') ? (
-        <LanguageSelect
-          value={current.lang}
-          onChange={(lang) => patch({ lang })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.subtitles') ? (
-        <NullableBoolRow
-          icon={IconTextCaption}
-          label={labels.subtitles}
-          value={current.showSubtitles}
-          onChange={(showSubtitles) => patch({ showSubtitles })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.autoJump') ? (
-        <NullableBoolRow
-          icon={IconChevronsUp}
-          label={labels.autoJump}
-          value={current.autoJump}
-          onChange={(autoJump) => patch({ autoJump })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.bobView') ? (
-        <NullableBoolRow
-          icon={IconWaveSine}
-          label={t('settings.minecraftInitial.bobView')}
-          value={current.bobView}
-          onChange={(bobView) => patch({ bobView })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.tutorialHints') ? (
-        <NullableBoolRow
-          icon={IconSchool}
-          label={t('settings.minecraftInitial.tutorialHints')}
-          value={current.tutorialHints}
-          onChange={(tutorialHints) => patch({ tutorialHints })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.fov') ? (
-        <SliderRow
-          icon={IconViewfinder}
-          label={labels.fov}
-          value={current.fovDegrees}
-          defaultValue={70}
-          min={30}
-          max={110}
-          step={1}
-          format={(n) => {
-            const deg = Math.round(n)
-            if (deg === 70) return `${deg}${labels.degrees}${labels.normal}`
-            if (deg === 110) return `${deg}${labels.degrees}${labels.quakePro}`
-            return `${deg}${labels.degrees}`
-          }}
-          onChange={(fovDegrees) => patch({ fovDegrees })}
-          labels={labels}
-        />
-        ) : null}
-      </Group>
-      ) : null}
-
-      {videoVisible ? (
-      <Group
-        sectionId="video"
-        sectionRef={(node) => {
-          sectionRefs.current.video = node
-        }}
-        title={labels.video}
-        icon={IconDeviceDesktop}
-      >
-        {show('mc.maxFps') ? (
-        <SliderRow
-          icon={IconGauge}
-          label={labels.maxFps}
-          value={current.maxFps}
-          defaultValue={120}
-          min={10}
-          max={260}
-          step={10}
-          format={(n) => (n >= 260 ? labels.unlimited : `${Math.round(n)}`)}
-          onChange={(maxFps) =>
-            patch({
-              maxFps:
-                maxFps === null ? null : Math.min(260, Math.max(10, Math.round(maxFps / 10) * 10)),
-            })
-          }
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.vsync') ? (
-        <NullableBoolRow
-          icon={IconLayersIntersect}
-          label={labels.vsync}
-          value={current.enableVsync}
-          onChange={(enableVsync) => patch({ enableVsync })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.fpsCondition') ? (
-        <ChoiceList
-          icon={IconClockPause}
-          label={labels.fpsCondition}
-          value={current.inactivityFpsLimit ?? ''}
-          options={[
-            { value: '', label: labels.mcDefault },
-            { value: 'afk', label: labels.fpsConditionAfk },
-            { value: 'minimized', label: labels.fpsConditionMinimized },
-          ]}
-          onChange={(raw) =>
-            patch({
-              inactivityFpsLimit: raw === 'afk' || raw === 'minimized' ? raw : null,
-            })
-          }
-        />
-        ) : null}
-        {show('mc.guiScale') ? (
-        <ChoiceList
-          icon={IconLayoutBoard}
-          label={labels.guiScale}
-          value={current.guiScale === null ? '' : String(current.guiScale)}
-          options={[
-            { value: '', label: labels.mcDefault },
-            { value: '0', label: labels.guiScaleAuto },
-            { value: '1', label: '1', compact: true },
-            { value: '2', label: '2', compact: true },
-            { value: '3', label: '3', compact: true },
-            { value: '4', label: '4', compact: true },
-          ]}
-          onChange={(raw) => patch({ guiScale: raw === '' ? null : Number(raw) })}
-        />
-        ) : null}
-        {show('mc.brightness') ? (
-        <SliderRow
-          icon={IconSun}
-          label={labels.brightness}
-          value={current.gamma === null ? null : current.gamma * 100}
-          defaultValue={50}
-          min={0}
-          max={100}
-          step={1}
-          format={(n) => {
-            const v = Math.round(n)
-            if (v === 0) return labels.moody
-            if (v === 50) return labels.normal
-            if (v === 100) return labels.bright
-            return `${v}%`
-          }}
-          onChange={(n) => patch({ gamma: n === null ? null : n / 100 })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.renderDistance') ? (
-        <SliderRow
-          icon={IconEye}
-          label={labels.renderDistance}
-          value={current.renderDistance}
-          defaultValue={12}
-          min={2}
-          max={32}
-          step={1}
-          format={(n) => `${Math.round(n)} ${labels.chunks}`}
-          onChange={(renderDistance) =>
-            patch({ renderDistance: renderDistance === null ? null : Math.round(renderDistance) })
-          }
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.simulationDistance') ? (
-        <SliderRow
-          icon={IconCpu}
-          label={labels.simulationDistance}
-          value={current.simulationDistance}
-          defaultValue={12}
-          min={5}
-          max={32}
-          step={1}
-          format={(n) => `${Math.round(n)} ${labels.chunks}`}
-          onChange={(simulationDistance) =>
-            patch({
-              simulationDistance: simulationDistance === null ? null : Math.round(simulationDistance),
-            })
-          }
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.showFps') ? (
-        <NullableBoolRow
-          icon={IconNumbers}
-          label={t('settings.minecraftInitial.showFps')}
-          value={current.showFps}
-          onChange={(showFps) => patch({ showFps })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.fpsExtended') ? (
-        <NullableBoolRow
-          icon={IconChartLine}
-          label={t('settings.minecraftInitial.fpsExtended')}
-          value={current.fpsExtended}
-          onChange={(fpsExtended) => patch({ fpsExtended })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.fpsContrast') ? (
-        <ChoiceList
-          icon={IconContrast}
-          label={t('settings.minecraftInitial.fpsContrast')}
-          value={current.fpsTextContrast ?? ''}
-          options={[
-            { value: '', label: labels.mcDefault },
-            { value: 'none', label: t('settings.minecraftInitial.fpsContrastNone') },
-            { value: 'background', label: t('settings.minecraftInitial.fpsContrastBackground') },
-            { value: 'shadow', label: t('settings.minecraftInitial.fpsContrastShadow') },
-          ]}
-          onChange={(raw) =>
-            patch({
-              fpsTextContrast:
-                raw === 'none' || raw === 'background' || raw === 'shadow' ? raw : null,
-            })
-          }
-        />
-        ) : null}
-      </Group>
-      ) : null}
-
-      {audioVisible ? (
-      <Group
-        sectionId="audio"
-        sectionRef={(node) => {
-          sectionRefs.current.audio = node
-        }}
-        title={labels.audio}
-        icon={IconVolume}
-      >
-        {show('mc.masterVolume') ? (
-        <SliderRow
-          icon={IconVolume}
-          label={labels.masterVolume}
-          value={current.masterVolume === null ? null : current.masterVolume * 100}
-          defaultValue={100}
-          min={0}
-          max={100}
-          step={1}
-          format={(n) => `${Math.round(n)}%`}
-          onChange={(n) => patch({ masterVolume: n === null ? null : n / 100 })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.music') ? (
-        <SliderRow
-          icon={IconMusic}
-          label={labels.music}
-          value={current.musicVolume === null ? null : current.musicVolume * 100}
-          defaultValue={100}
-          min={0}
-          max={100}
-          step={1}
-          format={(n) => `${Math.round(n)}%`}
-          onChange={(n) => patch({ musicVolume: n === null ? null : n / 100 })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.weather') ? (
-        <SliderRow
-          icon={IconCloudRain}
-          label={t('settings.minecraftInitial.weather')}
-          value={current.weatherVolume === null ? null : current.weatherVolume * 100}
-          defaultValue={100}
-          min={0}
-          max={100}
-          step={1}
-          format={(n) => `${Math.round(n)}%`}
-          onChange={(n) => patch({ weatherVolume: n === null ? null : n / 100 })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.record') ? (
-        <SliderRow
-          icon={IconDisc}
-          label={t('settings.minecraftInitial.record')}
-          value={current.recordVolume === null ? null : current.recordVolume * 100}
-          defaultValue={100}
-          min={0}
-          max={100}
-          step={1}
-          format={(n) => `${Math.round(n)}%`}
-          onChange={(n) => patch({ recordVolume: n === null ? null : n / 100 })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.block') ? (
-        <SliderRow
-          icon={IconCube}
-          label={t('settings.minecraftInitial.block')}
-          value={current.blockVolume === null ? null : current.blockVolume * 100}
-          defaultValue={100}
-          min={0}
-          max={100}
-          step={1}
-          format={(n) => `${Math.round(n)}%`}
-          onChange={(n) => patch({ blockVolume: n === null ? null : n / 100 })}
-          labels={labels}
-        />
-        ) : null}
-      </Group>
-      ) : null}
-
-      {controlsVisible ? (
-      <Group
-        sectionId="controls"
-        sectionRef={(node) => {
-          sectionRefs.current.controls = node
-        }}
-        title={labels.controls}
-        icon={IconKeyboard}
-      >
-        {show('mc.mouseSensitivity') ? (
-        <SliderRow
-          icon={IconMouse}
-          label={labels.mouseSensitivity}
-          value={current.mouseSensitivity === null ? null : current.mouseSensitivity * 200}
-          defaultValue={100}
-          min={0}
-          max={200}
-          step={1}
-          format={(n) => `${Math.round(n)}%`}
-          onChange={(n) => patch({ mouseSensitivity: n === null ? null : n / 200 })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.operatorItemsTab') ? (
-        <NullableBoolRow
-          icon={IconCrown}
-          label={t('settings.minecraftInitial.operatorItemsTab')}
-          value={current.operatorItemsTab}
-          onChange={(operatorItemsTab) => patch({ operatorItemsTab })}
-          labels={labels}
-        />
-        ) : null}
-        {show('mc.keybinds') ? (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <div className="min-w-0 flex-1">
-              <SettingLabel icon={IconKeyboard}>
-                {t('settings.minecraftInitial.keybinds.label')}
-              </SettingLabel>
-              <p className="mt-0.5 pl-7 text-xs text-[var(--color-text-muted)]">
-                {Object.keys(current.keybinds).length === 0
-                  ? t('settings.minecraftInitial.keybinds.summary_zero')
-                  : t('settings.minecraftInitial.keybinds.summary', {
-                      count: Object.keys(current.keybinds).length,
-                    })}
-              </p>
-            </div>
-            <Button type="button" className="shrink-0" onClick={() => setKeybindsOpen(true)}>
-              {t('settings.minecraftInitial.keybinds.open')}
+        <div
+          ref={navRef}
+          className="flex shrink-0 flex-wrap gap-2.5"
+          role="navigation"
+          aria-label={t('settings.minecraftInitial.sectionNav')}
+        >
+          {sections.map(({ id, label, icon: Icon }) => (
+            <Button
+              key={id}
+              type="button"
+              variant="secondary"
+              className="!rounded-full !px-4 !py-2 text-sm shadow-none"
+              onClick={() => scrollToSection(id)}
+            >
+              <Icon size={16} stroke={1.7} aria-hidden />
+              {label}
             </Button>
-          </div>
-          <p className="pl-7 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
-            {t('settings.minecraftInitial.keybinds.versionNotice')}
-          </p>
+          ))}
         </div>
-        ) : null}
-      </Group>
       ) : null}
+
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden pr-1 overscroll-contain">
+        {gameVisible ? (
+          <Group
+            sectionId="game"
+            sectionRef={(node) => {
+              sectionRefs.current.game = node
+            }}
+            title={labels.game}
+            icon={IconDeviceGamepad2}
+            headerAction={
+              !searching ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="!px-2.5 !py-1.5 text-xs"
+                  onClick={() => onChange({ ...EMPTY_MINECRAFT_INITIAL_SETTINGS })}
+                >
+                  {t('settings.minecraftInitial.resetAll')}
+                </Button>
+              ) : null
+            }
+          >
+            {show('mc.lang') ? (
+              <LanguageSelect
+                value={current.lang}
+                onChange={(lang) => patch({ lang })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.subtitles') ? (
+              <NullableBoolRow
+                icon={IconTextCaption}
+                label={labels.subtitles}
+                value={current.showSubtitles}
+                onChange={(showSubtitles) => patch({ showSubtitles })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.autoJump') ? (
+              <NullableBoolRow
+                icon={IconChevronsUp}
+                label={labels.autoJump}
+                value={current.autoJump}
+                onChange={(autoJump) => patch({ autoJump })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.bobView') ? (
+              <NullableBoolRow
+                icon={IconWaveSine}
+                label={t('settings.minecraftInitial.bobView')}
+                value={current.bobView}
+                onChange={(bobView) => patch({ bobView })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.tutorialHints') ? (
+              <NullableBoolRow
+                icon={IconSchool}
+                label={t('settings.minecraftInitial.tutorialHints')}
+                value={current.tutorialHints}
+                onChange={(tutorialHints) => patch({ tutorialHints })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.fov') ? (
+              <SliderRow
+                icon={IconViewfinder}
+                label={labels.fov}
+                value={current.fovDegrees}
+                defaultValue={70}
+                min={30}
+                max={110}
+                step={1}
+                format={(n) => {
+                  const deg = Math.round(n)
+                  if (deg === 70) return `${deg}${labels.degrees}${labels.normal}`
+                  if (deg === 110) return `${deg}${labels.degrees}${labels.quakePro}`
+                  return `${deg}${labels.degrees}`
+                }}
+                onChange={(fovDegrees) => patch({ fovDegrees })}
+                labels={labels}
+              />
+            ) : null}
+          </Group>
+        ) : null}
+
+        {videoVisible ? (
+          <Group
+            sectionId="video"
+            sectionRef={(node) => {
+              sectionRefs.current.video = node
+            }}
+            title={labels.video}
+            icon={IconDeviceDesktop}
+          >
+            {show('mc.maxFps') ? (
+              <SliderRow
+                icon={IconGauge}
+                label={labels.maxFps}
+                value={current.maxFps}
+                defaultValue={120}
+                min={10}
+                max={260}
+                step={10}
+                format={(n) => (n >= 260 ? labels.unlimited : `${Math.round(n)}`)}
+                onChange={(maxFps) =>
+                  patch({
+                    maxFps:
+                      maxFps === null
+                        ? null
+                        : Math.min(260, Math.max(10, Math.round(maxFps / 10) * 10)),
+                  })
+                }
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.vsync') ? (
+              <NullableBoolRow
+                icon={IconLayersIntersect}
+                label={labels.vsync}
+                value={current.enableVsync}
+                onChange={(enableVsync) => patch({ enableVsync })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.fpsCondition') ? (
+              <ChoiceList
+                icon={IconClockPause}
+                label={labels.fpsCondition}
+                value={current.inactivityFpsLimit ?? ''}
+                options={[
+                  { value: '', label: labels.mcDefault },
+                  { value: 'afk', label: labels.fpsConditionAfk },
+                  { value: 'minimized', label: labels.fpsConditionMinimized },
+                ]}
+                onChange={(raw) =>
+                  patch({
+                    inactivityFpsLimit: raw === 'afk' || raw === 'minimized' ? raw : null,
+                  })
+                }
+              />
+            ) : null}
+            {show('mc.guiScale') ? (
+              <ChoiceList
+                icon={IconLayoutBoard}
+                label={labels.guiScale}
+                value={current.guiScale === null ? '' : String(current.guiScale)}
+                options={[
+                  { value: '', label: labels.mcDefault },
+                  { value: '0', label: labels.guiScaleAuto },
+                  { value: '1', label: '1', compact: true },
+                  { value: '2', label: '2', compact: true },
+                  { value: '3', label: '3', compact: true },
+                  { value: '4', label: '4', compact: true },
+                ]}
+                onChange={(raw) => patch({ guiScale: raw === '' ? null : Number(raw) })}
+              />
+            ) : null}
+            {show('mc.brightness') ? (
+              <SliderRow
+                icon={IconSun}
+                label={labels.brightness}
+                value={current.gamma === null ? null : current.gamma * 100}
+                defaultValue={50}
+                min={0}
+                max={100}
+                step={1}
+                format={(n) => {
+                  const v = Math.round(n)
+                  if (v === 0) return labels.moody
+                  if (v === 50) return labels.normal
+                  if (v === 100) return labels.bright
+                  return `${v}%`
+                }}
+                onChange={(n) => patch({ gamma: n === null ? null : n / 100 })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.renderDistance') ? (
+              <SliderRow
+                icon={IconEye}
+                label={labels.renderDistance}
+                value={current.renderDistance}
+                defaultValue={12}
+                min={2}
+                max={32}
+                step={1}
+                format={(n) => `${Math.round(n)} ${labels.chunks}`}
+                onChange={(renderDistance) =>
+                  patch({
+                    renderDistance: renderDistance === null ? null : Math.round(renderDistance),
+                  })
+                }
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.simulationDistance') ? (
+              <SliderRow
+                icon={IconCpu}
+                label={labels.simulationDistance}
+                value={current.simulationDistance}
+                defaultValue={12}
+                min={5}
+                max={32}
+                step={1}
+                format={(n) => `${Math.round(n)} ${labels.chunks}`}
+                onChange={(simulationDistance) =>
+                  patch({
+                    simulationDistance:
+                      simulationDistance === null ? null : Math.round(simulationDistance),
+                  })
+                }
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.showFps') ? (
+              <NullableBoolRow
+                icon={IconNumbers}
+                label={t('settings.minecraftInitial.showFps')}
+                value={current.showFps}
+                onChange={(showFps) => patch({ showFps })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.fpsExtended') ? (
+              <NullableBoolRow
+                icon={IconChartLine}
+                label={t('settings.minecraftInitial.fpsExtended')}
+                value={current.fpsExtended}
+                onChange={(fpsExtended) => patch({ fpsExtended })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.fpsContrast') ? (
+              <ChoiceList
+                icon={IconContrast}
+                label={t('settings.minecraftInitial.fpsContrast')}
+                value={current.fpsTextContrast ?? ''}
+                options={[
+                  { value: '', label: labels.mcDefault },
+                  { value: 'none', label: t('settings.minecraftInitial.fpsContrastNone') },
+                  {
+                    value: 'background',
+                    label: t('settings.minecraftInitial.fpsContrastBackground'),
+                  },
+                  { value: 'shadow', label: t('settings.minecraftInitial.fpsContrastShadow') },
+                ]}
+                onChange={(raw) =>
+                  patch({
+                    fpsTextContrast:
+                      raw === 'none' || raw === 'background' || raw === 'shadow' ? raw : null,
+                  })
+                }
+              />
+            ) : null}
+          </Group>
+        ) : null}
+
+        {audioVisible ? (
+          <Group
+            sectionId="audio"
+            sectionRef={(node) => {
+              sectionRefs.current.audio = node
+            }}
+            title={labels.audio}
+            icon={IconVolume}
+          >
+            {show('mc.masterVolume') ? (
+              <SliderRow
+                icon={IconVolume}
+                label={labels.masterVolume}
+                value={current.masterVolume === null ? null : current.masterVolume * 100}
+                defaultValue={100}
+                min={0}
+                max={100}
+                step={1}
+                format={(n) => `${Math.round(n)}%`}
+                onChange={(n) => patch({ masterVolume: n === null ? null : n / 100 })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.music') ? (
+              <SliderRow
+                icon={IconMusic}
+                label={labels.music}
+                value={current.musicVolume === null ? null : current.musicVolume * 100}
+                defaultValue={100}
+                min={0}
+                max={100}
+                step={1}
+                format={(n) => `${Math.round(n)}%`}
+                onChange={(n) => patch({ musicVolume: n === null ? null : n / 100 })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.weather') ? (
+              <SliderRow
+                icon={IconCloudRain}
+                label={t('settings.minecraftInitial.weather')}
+                value={current.weatherVolume === null ? null : current.weatherVolume * 100}
+                defaultValue={100}
+                min={0}
+                max={100}
+                step={1}
+                format={(n) => `${Math.round(n)}%`}
+                onChange={(n) => patch({ weatherVolume: n === null ? null : n / 100 })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.record') ? (
+              <SliderRow
+                icon={IconDisc}
+                label={t('settings.minecraftInitial.record')}
+                value={current.recordVolume === null ? null : current.recordVolume * 100}
+                defaultValue={100}
+                min={0}
+                max={100}
+                step={1}
+                format={(n) => `${Math.round(n)}%`}
+                onChange={(n) => patch({ recordVolume: n === null ? null : n / 100 })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.block') ? (
+              <SliderRow
+                icon={IconCube}
+                label={t('settings.minecraftInitial.block')}
+                value={current.blockVolume === null ? null : current.blockVolume * 100}
+                defaultValue={100}
+                min={0}
+                max={100}
+                step={1}
+                format={(n) => `${Math.round(n)}%`}
+                onChange={(n) => patch({ blockVolume: n === null ? null : n / 100 })}
+                labels={labels}
+              />
+            ) : null}
+          </Group>
+        ) : null}
+
+        {controlsVisible ? (
+          <Group
+            sectionId="controls"
+            sectionRef={(node) => {
+              sectionRefs.current.controls = node
+            }}
+            title={labels.controls}
+            icon={IconKeyboard}
+          >
+            {show('mc.mouseSensitivity') ? (
+              <SliderRow
+                icon={IconMouse}
+                label={labels.mouseSensitivity}
+                value={current.mouseSensitivity === null ? null : current.mouseSensitivity * 200}
+                defaultValue={100}
+                min={0}
+                max={200}
+                step={1}
+                format={(n) => `${Math.round(n)}%`}
+                onChange={(n) => patch({ mouseSensitivity: n === null ? null : n / 200 })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.operatorItemsTab') ? (
+              <NullableBoolRow
+                icon={IconCrown}
+                label={t('settings.minecraftInitial.operatorItemsTab')}
+                value={current.operatorItemsTab}
+                onChange={(operatorItemsTab) => patch({ operatorItemsTab })}
+                labels={labels}
+              />
+            ) : null}
+            {show('mc.keybinds') ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <div className="min-w-0 flex-1">
+                    <SettingLabel icon={IconKeyboard}>
+                      {t('settings.minecraftInitial.keybinds.label')}
+                    </SettingLabel>
+                    <p className="mt-0.5 pl-7 text-xs text-[var(--color-text-muted)]">
+                      {Object.keys(current.keybinds).length === 0
+                        ? t('settings.minecraftInitial.keybinds.summary_zero')
+                        : t('settings.minecraftInitial.keybinds.summary', {
+                            count: Object.keys(current.keybinds).length,
+                          })}
+                    </p>
+                  </div>
+                  <Button type="button" className="shrink-0" onClick={() => setKeybindsOpen(true)}>
+                    {t('settings.minecraftInitial.keybinds.open')}
+                  </Button>
+                </div>
+                <p className="pl-7 text-[11px] leading-relaxed text-[var(--color-text-muted)]">
+                  {t('settings.minecraftInitial.keybinds.versionNotice')}
+                </p>
+              </div>
+            ) : null}
+          </Group>
+        ) : null}
       </div>
 
       <MinecraftKeybindsDialog

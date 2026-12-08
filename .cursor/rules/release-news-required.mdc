@@ -15,11 +15,18 @@ alwaysApply: true
 
 ## 手順の位置づけ
 
-`packages/shared/src/version.ts` のリリース手順どおり:
+全体の手順は `release-procedure.mdc`（`pnpm release` だけでリリースする）:
 
 1. `APP_VERSION` 更新 → `pnpm version:sync`
 2. **お知らせ追加（上記）**
 3. RELEASE_NOTES 更新
-4. ビルド → タグ → `gh release create --latest`
+4. `pnpm release:check` → コミット → `pnpm release`（タグ push・CI でのビルドと Latest 作成・検証まで自動。手動の `gh release` は禁止）
+5. **folneweb 同期**（紹介文・メタの `Ver.X.Y`、必要なら `creators.json`）→ **GitHub `folne-web` の `main` へ push**
 
-お知らせ未更新のままリリースしない。
+お知らせ未更新のままリリースしない（`pnpm release:check` が止める）。Latest だけ出して web を放置しない。
+
+詳細はワークスペースルール `fledge-release-sync-folneweb.mdc`。
+
+## 製品版のみ
+
+配布物・Latest リリースは **Tauri 製品ビルドだけ**。ブラウザ用プレビューモック（`browserPreviewFledgeApi`）は開発専用で、リリース成果物に含めない・有効化しない。

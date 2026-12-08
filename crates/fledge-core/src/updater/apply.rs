@@ -80,10 +80,16 @@ fn safe_rm_path(path: &Path) {
 /// teardown when the app exits (plain `spawn` can die with the parent).
 /// Before NSIS / relaunch it kills leftover `fledge-desktop.exe` so file replace and
 /// single-instance handoff succeed, and retries launch once if the first start vanishes.
+///
+/// Silent NSIS skips files it cannot overwrite and still exits 0, so success is
+/// judged by the installed exe's FileVersion (`expected_file_version` = `X.Y.Z`).
+/// NSIS is retried until it matches; the app is relaunched either way
+/// (`--updated` on success, `--update-failed` otherwise).
 pub fn spawn_installer_after_exit(
     installer_path: &Path,
     install_dir: &Path,
     pid_to_wait_for: u32,
+    expected_file_version: Option<&str>,
 ) -> CoreResult<()> {
     let dir = updater_staging_dir();
     fs::create_dir_all(&dir)?;
@@ -104,13 +110,53 @@ pub fn spawn_installer_after_exit(
     let vbs_path = dir.join(format!("run-installer-{pid_to_wait_for}.vbs"));
     let log_path = dir.join("update-log.txt");
 
-    let installer = vbs_str(&staged_installer);
-    let install_dir_arg = vbs_str(install_dir);
-    let log = vbs_str(&log_path);
+    let vbs = waiter_vbs(
+        pid_to_wait_for,
+        &staged_installer,
+        install_dir,
+        &log_path,
+        expected_file_version,
+    );
+    fs::write(&vbs_path, vbs.replace('\n', "\r\n"))?;
 
-    let vbs = format!(
+    let waiter_pid = spawn_wscript_outside_job(&vbs_path)?;
+    if waiter_pid == 0 {
+        return Err(CoreError::msg("updater.applyFailed"));
+    }
+
+    let _ = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .and_then(|mut f| {
+            use std::io::Write;
+            writeln!(
+                f,
+                "[{}] spawned wscript waiter target_pid={pid_to_wait_for} waiter_pid={waiter_pid}",
+                chrono::Utc::now().to_rfc3339(),
+            )
+        });
+
+    Ok(())
+}
+
+fn waiter_vbs(
+    pid_to_wait_for: u32,
+    installer: &Path,
+    install_dir: &Path,
+    log_path: &Path,
+    expected_file_version: Option<&str>,
+) -> String {
+    let installer = vbs_str(installer);
+    let install_dir_arg = vbs_str(install_dir);
+    let log = vbs_str(log_path);
+    let expected = expected_file_version.unwrap_or("").replace('"', "");
+
+    format!(
         r#"Option Explicit
-Dim sh, wmi, col, installer, installDir, logFile, pid, app, fso, ec, folder, file
+Const MAX_ATTEMPTS = 3
+Dim sh, wmi, col, installer, installDir, logFile, pid, app, fso, ec
+Dim expected, appExe, attempt, ok, installed, launchFlag
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set wmi = GetObject("winmgmts:\\.\root\cimv2")
@@ -118,6 +164,8 @@ pid = {pid}
 installer = "{installer}"
 installDir = "{install_dir}"
 logFile = "{log}"
+expected = "{expected}"
+appExe = installDir & "\fledge-desktop.exe"
 Sub Log(msg)
   On Error Resume Next
   Dim ts
@@ -144,7 +192,74 @@ Function CountFledgeApps()
   On Error GoTo 0
   CountFledgeApps = n
 End Function
-Log "wait pid=" & pid
+' 実行中イメージは書き込みで開けない。開ければ NSIS が上書きできる
+Function CanWrite(path)
+  Dim f
+  CanWrite = True
+  If Not fso.FileExists(path) Then Exit Function
+  On Error Resume Next
+  Set f = fso.OpenTextFile(path, 8, False)
+  If Err.Number <> 0 Then
+    CanWrite = False
+    Err.Clear
+  Else
+    f.Close
+  End If
+  On Error GoTo 0
+End Function
+Function WaitWritable(path, timeoutMs)
+  Dim waited
+  waited = 0
+  WaitWritable = False
+  Do
+    If CanWrite(path) Then
+      WaitWritable = True
+      Exit Function
+    End If
+    If waited >= timeoutMs Then Exit Do
+    KillFledgeApps
+    WScript.Sleep 500
+    waited = waited + 500
+  Loop
+End Function
+Function InstalledVersion()
+  InstalledVersion = ""
+  If Not fso.FileExists(appExe) Then Exit Function
+  On Error Resume Next
+  InstalledVersion = fso.GetFileVersion(appExe)
+  On Error GoTo 0
+End Function
+Function UpdateApplied(v)
+  UpdateApplied = False
+  If Not fso.FileExists(appExe) Then Exit Function
+  If fso.GetFile(appExe).Size < 1000000 Then Exit Function
+  If expected = "" Then
+    UpdateApplied = True
+  Else
+    UpdateApplied = (Left(v & ".", Len(expected) + 1) = expected & ".")
+  End If
+End Function
+' Prefer Tauri main binary; old Electron stub Fledge.exe must not win.
+Function FindApp()
+  Dim folder, file
+  FindApp = ""
+  If fso.FileExists(appExe) Then
+    FindApp = appExe
+  ElseIf fso.FileExists(installDir & "\Fledge.exe") Then
+    FindApp = installDir & "\Fledge.exe"
+  ElseIf fso.FolderExists(installDir) Then
+    Set folder = fso.GetFolder(installDir)
+    For Each file In folder.Files
+      If LCase(fso.GetExtensionName(file.Name)) = "exe" Then
+        If LCase(file.Name) <> "uninstall.exe" And LCase(file.Name) <> "uninstall fledge.exe" Then
+          FindApp = file.Path
+          Exit For
+        End If
+      End If
+    Next
+  End If
+End Function
+Log "wait pid=" & pid & " expected=" & expected & " current=" & InstalledVersion()
 Do
   Set col = wmi.ExecQuery("SELECT ProcessId FROM Win32_Process WHERE ProcessId=" & pid)
   If col.Count = 0 Then Exit Do
@@ -152,93 +267,70 @@ Do
 Loop
 Log "pid exited, settling"
 WScript.Sleep 600
-KillFledgeApps
-WScript.Sleep 350
+ok = False
+attempt = 0
 If Not fso.FileExists(installer) Then
   Log "ERROR installer missing"
-  WScript.Quit 2
-End If
-Log "launching NSIS /UPDATE /S /D=" & installDir
-ec = sh.Run("""" & installer & """ /UPDATE /S /D=" & installDir, 0, True)
-Log "NSIS exit=" & ec
-If ec <> 0 Then
-  Log "ERROR NSIS failed"
-  WScript.Quit ec
-End If
-' Prefer Tauri main binary; old Electron stub Fledge.exe must not win.
-app = ""
-If fso.FileExists(installDir & "\fledge-desktop.exe") Then
-  app = installDir & "\fledge-desktop.exe"
-ElseIf fso.FileExists(installDir & "\Fledge.exe") Then
-  app = installDir & "\Fledge.exe"
 Else
-  Set folder = fso.GetFolder(installDir)
-  For Each file In folder.Files
-    If LCase(fso.GetExtensionName(file.Name)) = "exe" Then
-      If LCase(file.Name) <> "uninstall.exe" And LCase(file.Name) <> "uninstall fledge.exe" Then
-        app = file.Path
-        Exit For
-      End If
+  Do While attempt < MAX_ATTEMPTS And Not ok
+    attempt = attempt + 1
+    KillFledgeApps
+    If Not WaitWritable(appExe, 20000) Then Log "WARN app exe still locked"
+    Log "attempt " & attempt & " launching NSIS /UPDATE /S /D=" & installDir
+    ec = sh.Run("""" & installer & """ /UPDATE /S /D=" & installDir, 0, True)
+    installed = InstalledVersion()
+    Log "NSIS exit=" & ec & " installed=" & installed
+    If ec = 0 And UpdateApplied(installed) Then
+      ok = True
+    ElseIf attempt < MAX_ATTEMPTS Then
+      Log "WARN update not applied; retrying"
+      WScript.Sleep 1500 * attempt
     End If
-  Next
+  Loop
 End If
+If ok Then
+  launchFlag = "--updated"
+Else
+  Log "ERROR update not applied after " & attempt & " attempt(s); relaunching current app"
+  launchFlag = "--update-failed"
+End If
+app = FindApp()
 If app = "" Then
-  Log "ERROR app missing after install"
+  Log "ERROR app missing"
   WScript.Quit 3
-End If
-If fso.GetFile(app).Size < 1000000 Then
-  Log "ERROR app too small after install size=" & fso.GetFile(app).Size
-  WScript.Quit 4
 End If
 KillFledgeApps
 WScript.Sleep 300
-Log "starting app " & app
+Log "starting app " & app & " " & launchFlag
 ' cmd start で完全に独立起動（wscript 終了後も残る）
-sh.Run "cmd.exe /c start """" /B """ & app & """ --updated", 0, True
+sh.Run "cmd.exe /c start """" /B """ & app & """ " & launchFlag, 0, True
 WScript.Sleep 1200
 If CountFledgeApps() = 0 Then
   Log "retry launch (single-instance race?)"
   KillFledgeApps
   WScript.Sleep 400
-  sh.Run "cmd.exe /c start """" /B """ & app & """ --updated", 0, True
+  sh.Run "cmd.exe /c start """" /B """ & app & """ " & launchFlag, 0, True
   WScript.Sleep 1200
   If CountFledgeApps() = 0 Then
     Log "ERROR app did not stay running after launch"
     WScript.Quit 5
   End If
 End If
-Log "done running=" & CountFledgeApps()
+Log "done applied=" & ok & " running=" & CountFledgeApps()
 On Error Resume Next
 fso.DeleteFile WScript.ScriptFullName, True
-WScript.Quit 0
+If ok Then
+  WScript.Quit 0
+Else
+  WScript.Quit 6
+End If
 "#,
         pid = pid_to_wait_for,
         installer = installer,
         install_dir = install_dir_arg,
         log = log,
-    );
-
-    fs::write(&vbs_path, vbs.replace('\n', "\r\n"))?;
-
-    let waiter_pid = spawn_wscript_outside_job(&vbs_path)?;
-    if waiter_pid == 0 {
-        return Err(CoreError::msg("updater.applyFailed"));
-    }
-
-    let _ = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-        .and_then(|mut f| {
-            use std::io::Write;
-            writeln!(
-                f,
-                "[{}] spawned wscript waiter target_pid={pid_to_wait_for} waiter_pid={waiter_pid}",
-                chrono::Utc::now().to_rfc3339(),
-            )
-        });
-
-    Ok(())
+        expected = expected,
+    )
 }
 
 /// Job Object 外で待機スクリプトを起動する。

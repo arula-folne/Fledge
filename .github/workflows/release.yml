@@ -1,9 +1,8 @@
 name: Release Installer
 
 # v* タグを push すると Windows 用 NSIS インストーラーをビルドし、
-# 対応する GitHub Release に添付する。
-# 正規版は asset 付きで作成し、公開直後に /releases/latest を検証する
-# （asset 無し Latest が一瞬でも立たないようにする）。
+# インストーラ付きの GitHub Latest リリースを作る（リリースを作るのはここだけ）。
+# タグは `pnpm release` が検証のうえで push する。手動の gh release create / upload はしない。
 on:
   push:
     tags:
@@ -12,6 +11,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-windows:
@@ -31,19 +34,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify tag matches app version
+      # 版のずれ・お知らせ漏れ・公開済み版の差し替え・Latest 以下の版をビルド前に止める
+      - name: Release check
         if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        run: |
-          $source = Get-Content packages/shared/src/version.ts -Raw
-          if ($source -notmatch "APP_VERSION = '([^']+)'") {
-            throw 'APP_VERSION not found'
-          }
-          $appVersion = $Matches[1]
-          $tagVersion = "${{ github.ref_name }}".TrimStart('v')
-          if ($appVersion -ne $tagVersion) {
-            throw "Release tag version '$tagVersion' does not match APP_VERSION '$appVersion'"
-          }
+        run: node scripts/release-check.mjs --ci
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build workspace packages
         run: |
@@ -57,12 +53,22 @@ jobs:
         id: artifact
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Path target/release/bundle/nsis -Filter 'Fledge_*_x64-setup.exe' |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1
-          if (-not $exe) { throw 'Installer not found under target/release/bundle/nsis' }
+          $source = Get-Content packages/shared/src/version.ts -Raw
+          if ($source -notmatch "APP_VERSION = '([^']+)'") { throw 'APP_VERSION not found' }
+          $version = $Matches[1]
+          $name = "Fledge_${version}_x64-setup.exe"
+          $exe = Get-Item -LiteralPath "target/release/bundle/nsis/$name" -ErrorAction SilentlyContinue
+          if (-not $exe) { throw "Installer $name not found under target/release/bundle/nsis" }
           if ($exe.Length -lt 5MB) { throw "Installer is unexpectedly small: $($exe.Length) bytes" }
-          Write-Host "OK: $($exe.FullName)"
+
+          # 更新の成否はインストール後の本体 FileVersion で判定される。ここでずれていたら出さない
+          $app = Get-Item -LiteralPath 'target/release/fledge-desktop.exe'
+          $info = $app.VersionInfo
+          $fileVersion = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
+          if ($fileVersion -ne $version) {
+            throw "fledge-desktop.exe FileVersion $fileVersion does not match APP_VERSION $version"
+          }
+          Write-Host "OK: $($exe.FullName) (FileVersion $fileVersion)"
           "path=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Publish installer release
@@ -72,49 +78,45 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $ver = $tag.TrimStart('v')
           $exe = "${{ steps.artifact.outputs.path }}"
-          $notesFile = 'RELEASE_NOTES.md'
-          if (-not (Test-Path $notesFile)) {
-            throw "Missing $notesFile (write release notes before tagging)"
-          }
+          $exeName = [System.IO.Path]::GetFileName($exe)
 
-          $isPrerelease = $ver -match '(a|b|c|ut|up)$'
+          $existing = $null
           gh release view $tag *> $null
-          $exists = ($LASTEXITCODE -eq 0)
+          if ($LASTEXITCODE -eq 0) {
+            $existing = gh release view $tag --json isDraft,assets | ConvertFrom-Json
+          }
 
-          if (-not $exists) {
+          if (-not $existing) {
             # asset を同時添付して作成し、asset 無し Latest の隙間を作らない
-            if ($isPrerelease) {
-              gh release create $tag $exe `
-                --title "Fledge Ver.$ver" `
-                --notes-file $notesFile `
-                --prerelease
-            } else {
-              gh release create $tag $exe `
-                --title "Fledge Ver.$ver" `
-                --notes-file $notesFile `
-                --latest
-            }
+            gh release create $tag $exe `
+              --title "Fledge Ver.$ver" `
+              --notes-file RELEASE_NOTES.md `
+              --latest
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
           } else {
-            gh release upload $tag $exe --clobber
-            if ($isPrerelease) {
-              gh release edit $tag --prerelease
-            } else {
-              gh release edit $tag --prerelease=false --latest
+            $hasAsset = @($existing.assets | Where-Object { $_.name -eq $exeName }).Count -gt 0
+            if (-not $existing.isDraft -and $hasAsset) {
+              # 同じ版のインストーラ差し替えは、その版を入れた利用者に届かない
+              throw "$tag is already published with $exeName; release a new version instead"
             }
+            gh release upload $tag $exe --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+            gh release edit $tag --draft=false --prerelease=false --latest --notes-file RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
           }
 
-          if (-not $isPrerelease) {
+          # API 反映の遅れを考慮して待つ
+          $expectedSize = (Get-Item -LiteralPath $exe).Length
+          for ($i = 1; $i -le 12; $i++) {
             $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
-            if ($latest.tag_name -ne $tag) {
-              throw "Expected /releases/latest tag '$tag' but got '$($latest.tag_name)'"
+            $asset = @($latest.assets | Where-Object { $_.name -eq $exeName })[0]
+            if ($latest.tag_name -eq $tag -and $asset -and $asset.state -eq 'uploaded' -and $asset.size -eq $expectedSize) {
+              Write-Host "Verified latest=$tag asset=$exeName size=$($asset.size)"
+              exit 0
             }
-            $assetNames = @($latest.assets | ForEach-Object { $_.name })
-            $exeName = [System.IO.Path]::GetFileName($exe)
-            if ($assetNames -notcontains $exeName) {
-              throw "/releases/latest is missing installer asset '$exeName' (have: $($assetNames -join ', '))"
-            }
-            Write-Host "Verified latest=$tag asset=$exeName"
+            Start-Sleep -Seconds 5
           }
+          throw "/releases/latest did not become $tag with $exeName (got '$($latest.tag_name)')"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
