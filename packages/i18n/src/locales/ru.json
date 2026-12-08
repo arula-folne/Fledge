@@ -697,7 +697,7 @@
   "settings.block.about": "О приложении",
   "settings.block.credits": "З.е.",
   "settings.creditsAiTitle": "Как это было сделано",
-  "settings.creditsAiBody": "Это приложение создано с помощью Cursor.",
+  "settings.creditsAiBody": "Это приложение создано с помощью Grok Build.",
   "settings.block.privacy": "Конфиденциальность",
   "settings.block.theme": "Тема",
   "settings.block.standardTheme": "Стандартная",

@@ -697,7 +697,7 @@
   "settings.block.about": "このアプリについて",
   "settings.block.credits": "クレジット",
   "settings.creditsAiTitle": "制作について",
-  "settings.creditsAiBody": "このアプリは Cursor を使って制作しています。",
+  "settings.creditsAiBody": "このアプリは Grok Build を使って制作しています。",
   "settings.block.privacy": "プライバシー",
   "settings.block.theme": "テーマ",
   "settings.block.standardTheme": "スタンダード",

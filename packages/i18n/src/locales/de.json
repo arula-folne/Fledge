@@ -697,7 +697,7 @@
   "settings.block.about": "Über die App",
   "settings.block.credits": "Credits",
   "settings.creditsAiTitle": "Entstehung",
-  "settings.creditsAiBody": "Diese App wurde mit Cursor erstellt.",
+  "settings.creditsAiBody": "Diese App wurde mit Grok Build erstellt.",
   "settings.block.privacy": "Datenschutz",
   "settings.block.theme": "Design",
   "settings.block.standardTheme": "Standard",

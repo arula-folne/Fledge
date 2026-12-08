@@ -697,7 +697,7 @@
   "settings.block.about": "앱 정보",
   "settings.block.credits": "크레딧",
   "settings.creditsAiTitle": "제작 정보",
-  "settings.creditsAiBody": "이 앱은 Cursor로 만들었습니다.",
+  "settings.creditsAiBody": "이 앱은 Grok Build로 만들었습니다.",
   "settings.block.privacy": "개인정보",
   "settings.block.theme": "테마",
   "settings.block.standardTheme": "스탠다드",

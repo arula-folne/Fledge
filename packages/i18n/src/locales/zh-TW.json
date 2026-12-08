@@ -697,7 +697,7 @@
   "settings.block.about": "關於這個應用程式",
   "settings.block.credits": "信用",
   "settings.creditsAiTitle": "關於生產",
-  "settings.creditsAiBody": "這個應用程式是使用遊標創建的。",
+  "settings.creditsAiBody": "這個應用程式是使用 Grok Build 創建的。",
   "settings.block.privacy": "隱私",
   "settings.block.theme": "主題",
   "settings.block.standardTheme": "標準",

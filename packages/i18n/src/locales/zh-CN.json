@@ -697,7 +697,7 @@
   "settings.block.about": "关于本应用",
   "settings.block.credits": "致谢",
   "settings.creditsAiTitle": "制作方式",
-  "settings.creditsAiBody": "本应用使用 Cursor 制作。",
+  "settings.creditsAiBody": "本应用使用 Grok Build 制作。",
   "settings.block.privacy": "隐私",
   "settings.block.theme": "主题",
   "settings.block.standardTheme": "标准",
