@@ -48,6 +48,8 @@ jobs:
 
       - name: Build Tauri NSIS installer
         run: pnpm tauri:build
+        env:
+          FLEDGE_CURSEFORGE_API_KEY: ${{ secrets.FLEDGE_CURSEFORGE_API_KEY }}
 
       - name: Locate installer
         id: artifact

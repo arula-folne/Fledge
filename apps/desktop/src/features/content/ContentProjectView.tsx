@@ -15,7 +15,6 @@ import { formatJaCount } from '../../utils/formatJaCount'
 import { ContentInstallButton, ContentVersionInstallButton } from './ContentInstallButton'
 import { ContentFallbackIcon } from './contentCategoryIcons'
 import { MarkdownBody } from './MarkdownBody'
-import { ContentProviderLabel, ContentProviderWatermark } from './ContentProviderBadge'
 import {
   EnvironmentBadges,
   EnvironmentPanel,
@@ -149,8 +148,7 @@ export function ContentProjectView({
         </a>
       </div>
 
-      <header className="relative flex items-start gap-3 overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
-        <ContentProviderWatermark provider={project.provider} size={120} />
+      <header className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3">
         {project.iconUrl ? (
           <img
             src={project.iconUrl}
@@ -158,12 +156,12 @@ export function ContentProjectView({
             width={56}
             height={56}
             decoding="async"
-            className="relative z-[1] size-14 shrink-0 rounded-[var(--radius-sm)] object-cover"
+            className="size-14 shrink-0 rounded-[var(--radius-sm)] object-cover"
           />
         ) : (
-          <ContentFallbackIcon size={28} boxClassName="relative z-[1] size-14" />
+          <ContentFallbackIcon size={28} boxClassName="size-14" />
         )}
-        <div className="relative z-[1] min-w-0 flex-1">
+        <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h2 className="text-lg font-medium leading-tight">{project.name}</h2>
             <EnvironmentBadges
@@ -173,7 +171,6 @@ export function ContentProjectView({
               className="shrink-0"
               named
             />
-            <ContentProviderLabel provider={project.provider} />
           </div>
           {project.author ? (
             <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">{project.author}</p>
@@ -185,17 +182,15 @@ export function ContentProjectView({
             {t('content.downloadsCount', { n: formatJaCount(project.downloads) })}
           </p>
         </div>
-        <div className="relative z-[1] shrink-0">
-          <ContentInstallButton
-            installing={creating}
-            installed={createMode ? false : installed}
-            disabled={
-              versionsQuery.isPending || versions.length === 0 || (!createMode && installDisabled)
-            }
-            mode={createMode ? 'create' : 'install'}
-            onInstall={() => onInstall(selectedId)}
-          />
-        </div>
+        <ContentInstallButton
+          installing={creating}
+          installed={createMode ? false : installed}
+          disabled={
+            versionsQuery.isPending || versions.length === 0 || (!createMode && installDisabled)
+          }
+          mode={createMode ? 'create' : 'install'}
+          onInstall={() => onInstall(selectedId)}
+        />
       </header>
       {createMode ? (
         <p className="shrink-0 text-xs text-[var(--color-text-muted)]">

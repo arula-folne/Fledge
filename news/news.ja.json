@@ -1,5 +1,12 @@
 [
   {
+    "id": "v0.8.1",
+    "title": "【バージョンアップ】Fledge Ver.0.8.1",
+    "body": "**Fledge Ver.0.8.1** を公開しました。\n\n## 主な変更\n\n- 製品版でも CurseForge からコンテンツを検索・導入できるように修正\n\n不具合や要望は [GitHub Issues](https://github.com/arula-folne/Fledge/issues) からお知らせください。",
+    "publishedAt": "2026-12-09T12:00:00.000Z",
+    "url": "https://github.com/arula-folne/Fledge/releases/tag/v0.8.1"
+  },
+  {
     "id": "v0.8.0",
     "title": "【バージョンアップ】Fledge Ver.0.8.0",
     "body": "**Fledge Ver.0.8.0** を公開しました。\n\n## 主な変更\n\n- シーズンテーマ Winter Prism 2026（ライト／ダーク）を追加\n- カラーテーマとシーズン／カスタム壁紙の扱いを整理\n- インスタンスアイコンの色・背景プリセットを拡充\n- コンテンツライブラリ（共有ストア）と任意のサンドボックス起動\n- ホーム／設定／チュートリアルなど初回導線の改善\n\n不具合や要望は [GitHub Issues](https://github.com/arula-folne/Fledge/issues) からお知らせください。",

@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import type { ContentProject } from '@fledge/shared'
 import { HoverTip } from '../../components/ui/HoverTip'
 import { ContentFallbackIcon } from './contentCategoryIcons'
-import { ContentProviderLabel, ContentProviderWatermark } from './ContentProviderBadge'
 import { ContentInstallButton } from './ContentInstallButton'
 import { EnvironmentBadges, ProjectTagRow } from './ContentTags'
 import { formatJaCount } from '../../utils/formatJaCount'
@@ -28,13 +27,13 @@ type Props = {
   installDisabled?: boolean
   /** 互換判定のデバッグ行（お気に入り確認用） */
   compatDebug?: string | null
-  /** 互換用。常に配布元ラベルを出すので未使用 */
+  /** 互換用（未使用） */
   showProvider?: boolean
 }
 
 /**
  * 検索ヒット行。
- * 上段: 名前＋環境マーク / 中段: 説明 / 下段: 配布元・ローダー・タグ（揃えたメタ行）
+ * 上段: 名前＋環境マーク / 中段: 説明 / 下段: ローダー・タグ
  */
 export function ContentSearchHitRow({
   hit,
@@ -67,12 +66,11 @@ export function ContentSearchHitRow({
     <li className="[content-visibility:auto] [contain-intrinsic-size:auto_5.75rem]">
       <div
         className={[
-          'relative flex min-h-[5.75rem] items-center gap-4 overflow-hidden px-4 py-3',
+          'flex min-h-[5.75rem] items-center gap-4 overflow-x-clip px-4 py-3',
           zebra ? 'bg-[var(--color-zebra)]' : 'bg-[var(--color-surface)]',
           incompatible ? 'opacity-55' : '',
         ].join(' ')}
       >
-        <ContentProviderWatermark provider={hit.provider} size={108} />
         <HoverTip label={installTip} disabled={incompatible || installing}>
           <ContentInstallButton
             iconOnly
@@ -109,7 +107,7 @@ export function ContentSearchHitRow({
         ) : null}
         <button
           type="button"
-          className="relative z-[1] flex min-h-0 min-w-0 flex-1 items-center gap-3.5 text-left"
+          className="flex min-h-0 min-w-0 flex-1 items-center gap-3.5 text-left"
           onClick={onOpen}
         >
           {hit.iconUrl ? (
@@ -158,10 +156,9 @@ export function ContentSearchHitRow({
                 : hit.description?.trim() || '\u00a0'}
             </p>
             <div className="flex min-h-[1.5rem] items-center gap-2 overflow-x-clip pb-px leading-5">
-              <div className="flex min-w-0 flex-1 items-center gap-3.5 overflow-x-clip">
-                <ContentProviderLabel provider={hit.provider} className="shrink-0" />
+              <div className="min-w-0 flex-1 overflow-x-clip">
                 {compatDebug ? (
-                  <p className="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap font-mono text-[11px] leading-5 text-[var(--color-text-muted)]">
+                  <p className="overflow-x-clip text-ellipsis whitespace-nowrap font-mono text-[11px] leading-5 text-[var(--color-text-muted)]">
                     {compatDebug}
                   </p>
                 ) : (

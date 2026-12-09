@@ -34,7 +34,7 @@
  *     注目リリースなら `data/creators.json` に履歴追加。詳細は
  *     ワークスペースルール `fledge-release-sync-folneweb.mdc`）
  */
-export const APP_VERSION = '0.8.0' as const
+export const APP_VERSION = '0.8.1' as const
 
 /** UI 表示用（`Ver.X.X.X`） */
 export const APP_VERSION_LABEL = `Ver.${APP_VERSION}` as const

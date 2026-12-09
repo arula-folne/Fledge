@@ -1,6 +1,6 @@
 //! Version compare / generation lock — mirrors packages/shared.
 
-pub const APP_VERSION: &str = "0.8.0";
+pub const APP_VERSION: &str = "0.8.1";
 
 // 更新判定はこの値で行う。Cargo.toml だけ上がった（`pnpm version:sync` 漏れ）ビルドは
 // 新版を入れても旧版と名乗り続け、更新が終わらなくなるのでビルド自体を止める。

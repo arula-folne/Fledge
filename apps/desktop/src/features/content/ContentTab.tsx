@@ -32,7 +32,6 @@ import type {
   InstanceProfile,
 } from '@fledge/shared'
 import { contentCategoriesForLoader, loaderToContentFilters } from '@fledge/shared'
-import { ContentProviderLabel, ContentProviderWatermark } from './ContentProviderBadge'
 import { EnvironmentBadges, EnvironmentLabel, sideSupported } from './ContentTags'
 import { fledgeApi } from '../../api/fledgeApi'
 import { Button } from '../../components/ui/Button'
@@ -757,7 +756,7 @@ export function ContentTab({ instance }: Props) {
                 <li
                   key={item.id}
                   className={[
-                    'relative flex cursor-pointer items-stretch overflow-hidden border-b border-[var(--color-border)] transition-colors hover:bg-[var(--color-hover)]/60 [content-visibility:auto] [contain-intrinsic-size:auto_3.5rem]',
+                    'flex cursor-pointer items-stretch border-b border-[var(--color-border)] transition-colors hover:bg-[var(--color-hover)]/60 [content-visibility:auto] [contain-intrinsic-size:auto_3.5rem]',
                     index % 2 === 1 ? 'bg-[var(--color-zebra)]' : 'bg-[var(--color-surface)]',
                     checked ? 'bg-[var(--color-accent-soft)]/35' : '',
                   ].join(' ')}
@@ -770,9 +769,8 @@ export function ContentTab({ instance }: Props) {
                     }
                   }}
                 >
-                  <ContentProviderWatermark provider={item.provider} size={88} />
                   <div
-                    className="relative z-[1] flex shrink-0 items-center pl-3 pr-3"
+                    className="flex shrink-0 items-center pl-3 pr-3"
                     onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => e.stopPropagation()}
                   >
@@ -784,7 +782,7 @@ export function ContentTab({ instance }: Props) {
                       onChange={() => toggleSelected(item.id)}
                     />
                   </div>
-                  <div className="relative z-[1] flex min-w-0 flex-1 items-center gap-3 py-4 pl-1.5 pr-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-3 py-4 pl-1.5 pr-3">
                     {item.iconUrl &&
                     item.provider !== 'local' &&
                     !item.projectId.startsWith('pack:') ? (
@@ -813,7 +811,6 @@ export function ContentTab({ instance }: Props) {
                         />
                       </div>
                       <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-xs leading-snug text-[var(--color-text-muted)]">
-                        <ContentProviderLabel provider={item.provider} />
                         {listFilter === 'all' ? (
                           <span className="truncate">{t(`content.category.${item.category}`)}</span>
                         ) : null}
@@ -831,7 +828,7 @@ export function ContentTab({ instance }: Props) {
                       </div>
                     </div>
                   </div>
-                  <div className="relative z-[1] flex shrink-0 items-center gap-1 py-4 pr-5">
+                  <div className="flex shrink-0 items-center gap-1 py-4 pr-5">
                     <div className="mr-3">
                       <HoverTip
                         label={
