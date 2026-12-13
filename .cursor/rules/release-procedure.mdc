@@ -18,7 +18,7 @@ alwaysApply: true
 6. コミット（`Ver.X.Y.Z: 要約`）して作業ツリーをクリーンにする
 7. `pnpm release` → main push・CI と同じ検証・タグ push・CI 完了待ち・Latest 検証まで自動で行う。
    **`✔ Fledge Ver.X.Y.Z is live.` が出るまで完了扱いにしない**
-8. folneweb 同期と push（`fledge-release-sync-folneweb.mdc`）
+8. folne-website 同期と push（`fledge-release-sync-folne-website.mdc`）
 
 ## 禁止
 

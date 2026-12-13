@@ -210,7 +210,7 @@ async function main() {
 
   console.log(`
 ✔ Fledge Ver.${version} is live.
-次は必須: folneweb（arula-folne/folne-web）の Fledge 掲載情報を更新して main へ push
+次は必須: folne-website（arula-folne/folne-website）の Fledge 掲載情報を更新して main へ push
   - lib/i18n/messages.ts（fledgeHeroLead / fledgeHomeLead / fledgePlatformNote / fledgeAboutP3 の Ver 表記）
   - app/apps/fledge/page.tsx（metadata / openGraph の Ver 表記）
   - 注目リリースなら data/creators.json に履歴追加`)

@@ -28,11 +28,11 @@
  *    （見出しは `**Fledge Ver.X.Y.Z**` のみ。「第3世代・Tauri シェル / Latest」等の括弧書きは付けない）
  * 5. `pnpm release:check` → コミット → `pnpm release`
  *    （タグ push・CI でのビルドと Latest 作成・検証まで自動。手動の gh release は使わない）
- * 6. 姉妹リポジトリ `../folneweb`（`arula-folne/folne-web`）の Fledge 掲載情報を
+ * 6. 姉妹リポジトリ `../folne-website`（`arula-folne/folne-website`）の Fledge 掲載情報を
  *    新バージョンに合わせて更新し、GitHub `main` へ push（**毎回必須**）
  *    （`lib/i18n/messages.ts` / `app/apps/fledge/page.tsx` の Ver 表記、
  *     注目リリースなら `data/creators.json` に履歴追加。詳細は
- *     ワークスペースルール `fledge-release-sync-folneweb.mdc`）
+ *     ワークスペースルール `fledge-release-sync-folne-website.mdc`）
  */
 export const APP_VERSION = '0.8.1' as const
 

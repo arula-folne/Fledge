@@ -36,20 +36,20 @@
 - 再取得できるもの（`meta`、Java、`caches`）は既定で除外し、新アプリで再取得する。
 - アカウントのトークンは Windows DPAPI（ユーザー単位・追加の鍵なし）なので、同じ Windows ユーザーならコピーで読める見込み（**要実機確認**）。
 - データが旧インストール先の中にある場合は、その場で使わず必ず新しい場所へコピーする。`windows/hooks.nsh` は Fledge のアンインストール時に `$INSTDIR` を丸ごと消すため。
-- お引越し先の情報（新アプリの URL・版）は folneweb 上の小さな JSON で配る。Fledge を再リリースせずに差し替えられる。
+- お引越し先の情報（新アプリの URL・版）は folne-website 上の小さな JSON で配る。Fledge を再リリースせずに差し替えられる。
 
 ## 注意点
 
 - お引越しボタンが付くのは最終版以降の Fledge だけ。古い版はまず自動アップデートで最終版へ上げる。
 - Fledge の更新確認は `arula-folne/Fledge` の Latest を見ている。このリポジトリを改名すると、新アプリのリリースが旧 Fledge の更新として見えて、インストーラー名が合わず更新エラーになる。
 - インスタンスは数 GB〜数十 GB になる。空き容量チェックと、中断後にやり直せる仕組みが必要。
-- ワークスペースルール `fledge-release-sync-folneweb.mdc` は、新アプリのリポジトリができたときに見直す。
+- ワークスペースルール `fledge-release-sync-folne-website.mdc` は、新アプリのリポジトリができたときに見直す。
 
 ## 作業の分け方
 
 1. 新アプリ: 名称変更（コード・identifier・データ保存先）と、引き継ぎ（インポーター）の実装
 2. Fledge 最終版: お引越しボタンと案内の追加
-3. folneweb: 新アプリのページと、お引越し情報の JSON の追加
+3. folne-website: 新アプリのページと、お引越し情報の JSON の追加
 4. リリース: Fledge 最終版 → 新アプリ初版の順
 
 ## 変更前の名称が残っている主な場所（調査時点）
@@ -60,4 +60,4 @@
 - `apps/desktop/src-tauri/windows/hooks.nsh`: アンインストール時に消すパス
 - `.env` のキー名 `FLEDGE_CURSEFORGE_API_KEY`
 - 18 言語の `packages/i18n/src/locales/*.json`
-- `folneweb/lib/fledge.ts`、`folneweb/lib/fledgeRelease.ts`
+- `folne-website/lib/fledge.ts`、`folne-website/lib/fledgeRelease.ts`
