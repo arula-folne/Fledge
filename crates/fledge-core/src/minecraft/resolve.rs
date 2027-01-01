@@ -2,7 +2,7 @@
 
 use crate::error::{CoreError, CoreResult};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -210,6 +210,9 @@ fn parse_resolved(merged: Value) -> CoreResult<ResolvedVersion> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    // Fabric などは親のライブラリを後ろに足す。同じ座標で版だけ違う jar が
+    // 両方クラスパスに乗ると Knot が起動前に落ち、latest.log も残らない。
+    let libraries = dedupe_conflicting_library_versions(libraries);
 
     let (jvm_args, game_args) = parse_arguments(&merged);
 
@@ -543,4 +546,112 @@ fn default_legacy_jvm_args() -> Vec<String> {
         "-cp".into(),
         "${classpath}".into(),
     ]
+}
+
+/// `group:artifact[:classifier]`。版だけ違う同一ライブラリを識別する。
+fn library_coordinate_key(name: &str) -> Option<String> {
+    let mut parts = name.split(':');
+    let group = parts.next()?;
+    let artifact = parts.next()?;
+    let _version = parts.next()?;
+    if group.is_empty() || artifact.is_empty() {
+        return None;
+    }
+    let classifier = parts.next().unwrap_or("");
+    Some(format!("{group}:{artifact}:{classifier}"))
+}
+
+fn library_coordinate_version(name: &str) -> Option<&str> {
+    name.split(':').nth(2).filter(|v| !v.is_empty())
+}
+
+/// 同じ座標で版が違うライブラリは、後ろ（ローダー側）を残す。
+/// 同じ版の重複はそのまま残す。
+fn dedupe_conflicting_library_versions(libraries: Vec<ResolvedLibrary>) -> Vec<ResolvedLibrary> {
+    let mut last_version: HashMap<String, String> = HashMap::new();
+    for lib in &libraries {
+        let Some(name) = lib.name.as_deref() else {
+            continue;
+        };
+        let Some(key) = library_coordinate_key(name) else {
+            continue;
+        };
+        let Some(version) = library_coordinate_version(name) else {
+            continue;
+        };
+        last_version.insert(key, version.to_string());
+    }
+    libraries
+        .into_iter()
+        .filter(|lib| {
+            let Some(name) = lib.name.as_deref() else {
+                return true;
+            };
+            let Some(key) = library_coordinate_key(name) else {
+                return true;
+            };
+            let Some(version) = library_coordinate_version(name) else {
+                return true;
+            };
+            last_version
+                .get(&key)
+                .map(|last| last == version)
+                .unwrap_or(true)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn lib(name: &str) -> ResolvedLibrary {
+        ResolvedLibrary {
+            raw: json!({ "name": name }),
+            name: Some(name.to_string()),
+            artifact_path: None,
+            artifact_url: None,
+            artifact_sha1: None,
+            native_path: None,
+            native_url: None,
+            native_sha1: None,
+            is_native_only: false,
+        }
+    }
+
+    #[test]
+    fn keeps_later_library_when_versions_conflict() {
+        let libs = dedupe_conflicting_library_versions(vec![
+            lib("org.ow2.asm:asm:9.6"),
+            lib("org.ow2.asm:asm-tree:9.6"),
+            lib("org.ow2.asm:asm:9.10.1"),
+        ]);
+        let names: Vec<_> = libs.iter().filter_map(|l| l.name.clone()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "org.ow2.asm:asm-tree:9.6".to_string(),
+                "org.ow2.asm:asm:9.10.1".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_same_version_duplicates() {
+        let libs = dedupe_conflicting_library_versions(vec![
+            lib("org.lwjgl:lwjgl:3.2.2"),
+            lib("org.lwjgl:lwjgl:3.2.2"),
+        ]);
+        assert_eq!(libs.len(), 2);
+    }
+
+    #[test]
+    fn treats_classifier_as_distinct_coordinate() {
+        let libs = dedupe_conflicting_library_versions(vec![
+            lib("org.lwjgl:lwjgl:3.3.3"),
+            lib("org.lwjgl:lwjgl:3.3.3:natives-windows"),
+        ]);
+        assert_eq!(libs.len(), 2);
+    }
 }

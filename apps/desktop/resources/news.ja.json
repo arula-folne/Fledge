@@ -1,5 +1,12 @@
 [
   {
+    "id": "v0.8.3",
+    "title": "【バージョンアップ】Fledge Ver.0.8.3",
+    "body": "**Fledge Ver.0.8.3** を公開しました。\n\n## 主な変更\n\n- Fabric で、バニラとローダーが同じライブラリの違う版を同時に載せて起動直後に落ちる問題を修正\n- 起動失敗のあと、インスタンス一覧や詳細を開くだけでエラーダイアログが再表示される問題を修正\n- 標準テーマを、白とシアンを基調にした配色へ変更\n- ダークテーマを、紺寄りの面と文字色へ変更\n- ボタンの形を、カプセル型から角丸の四角へ変更\n- サイドバーとヘッダーの面の見え方を調整\n\n不具合や要望は [GitHub Issues](https://github.com/arula-folne/Fledge/issues) からお知らせください。",
+    "publishedAt": "2027-01-01T17:02:00.000Z",
+    "url": "https://github.com/arula-folne/Fledge/releases/tag/v0.8.3"
+  },
+  {
     "id": "v0.8.1",
     "title": "【バージョンアップ】Fledge Ver.0.8.1",
     "body": "**Fledge Ver.0.8.1** を公開しました。\n\n## 主な変更\n\n- 製品版でも CurseForge からコンテンツを検索・導入できるように修正\n\n不具合や要望は [GitHub Issues](https://github.com/arula-folne/Fledge/issues) からお知らせください。",

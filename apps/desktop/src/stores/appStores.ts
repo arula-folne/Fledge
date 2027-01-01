@@ -32,10 +32,14 @@ type LaunchStore = {
   /** 起動失敗の技術的原因（UI ポップアップ用） */
   errorDetail: string | null
   errorProfileId: string | null
+  /** 起動失敗ダイアログ。画面遷移でボタンが作り直されても、閉じたあとは開き直さない */
+  errorDialogOpen: boolean
   lastExitCode: number | null
   applyStateEvent: (e: LaunchStateEvent) => void
   applyPhase: (phase: LaunchPhase, messageKey: string, sessionId?: string) => void
   applyProgress: (progress: ProgressEvent) => void
+  openErrorDialog: () => void
+  dismissErrorDialog: () => void
   reset: () => void
   /** 指定インスタンスの状態。無ければ idle */
   stateFor: (profileId: string | null | undefined) => LaunchState
@@ -76,6 +80,7 @@ export const useLaunchStore = create<LaunchStore>((set, get) => ({
   errorMessageKey: null,
   errorDetail: null,
   errorProfileId: null,
+  errorDialogOpen: false,
   lastExitCode: null,
 
   applyStateEvent: (e) => {
@@ -146,6 +151,14 @@ export const useLaunchStore = create<LaunchStore>((set, get) => ({
                 ? null
                 : s.errorProfileId
               : s.errorProfileId,
+        errorDialogOpen:
+          e.state === 'error'
+            ? true
+            : e.state === 'preparing' || e.state === 'launching' || e.state === 'running'
+              ? e.profileId === s.errorProfileId
+                ? false
+                : s.errorDialogOpen
+              : s.errorDialogOpen,
         lastExitCode: e.code ?? null,
         ...(e.state === 'idle' || e.state === 'exited' || e.state === 'error'
           ? s.focusSessionId === e.sessionId
@@ -212,6 +225,9 @@ export const useLaunchStore = create<LaunchStore>((set, get) => ({
       }
     }),
 
+  openErrorDialog: () => set({ errorDialogOpen: true }),
+  dismissErrorDialog: () => set({ errorDialogOpen: false }),
+
   reset: () =>
     set({
       byProfileId: {},
@@ -224,6 +240,7 @@ export const useLaunchStore = create<LaunchStore>((set, get) => ({
       errorMessageKey: null,
       errorDetail: null,
       errorProfileId: null,
+      errorDialogOpen: false,
       lastExitCode: null,
     }),
 

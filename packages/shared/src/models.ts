@@ -609,22 +609,22 @@ export const SettingsSchemaBase = z.object({
     .array(CustomThemeHistoryEntrySchema)
     .max(CUSTOM_THEME_HISTORY_MAX)
     .default([]),
-  /** カラー／カスタムのベース（背景・面の色み） */
+  /** カラー／カスタムのベース（背景・面の色み）。標準ライト pageBg #f7fafc と同じ */
   themeColor: z
     .object({
-      r: z.number().int().min(0).max(255).default(255),
-      g: z.number().int().min(0).max(255).default(255),
-      b: z.number().int().min(0).max(255).default(255),
+      r: z.number().int().min(0).max(255).default(247),
+      g: z.number().int().min(0).max(255).default(250),
+      b: z.number().int().min(0).max(255).default(252),
     })
-    .default({ r: 255, g: 255, b: 255 }),
-  /** カラー／カスタムのアクセント（ボタン・強調） */
+    .default({ r: 247, g: 250, b: 252 }),
+  /** カラー／カスタムのアクセント（ボタン・強調）。#6bc5d9 */
   themeAccentColor: z
     .object({
-      r: z.number().int().min(0).max(255).default(91),
-      g: z.number().int().min(0).max(255).default(164),
+      r: z.number().int().min(0).max(255).default(107),
+      g: z.number().int().min(0).max(255).default(197),
       b: z.number().int().min(0).max(255).default(217),
     })
-    .default({ r: 91, g: 164, b: 217 }),
+    .default({ r: 107, g: 197, b: 217 }),
   hardwareAcceleration: z.boolean().default(true),
   /**
    * Minecraft 起動時に OS サンドボックスで隔離する（Modrinth sandbox）。

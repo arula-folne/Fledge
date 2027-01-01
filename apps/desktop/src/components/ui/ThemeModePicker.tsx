@@ -7,6 +7,7 @@ import {
   IconSun,
 } from '@tabler/icons-react'
 import type { ThemeMode } from '@fledge/shared'
+import { STANDARD_THEME_COLORS } from '../../styles/theme'
 
 type Props = {
   /** null のとき未選択（シーズンテーマ使用中など） */
@@ -30,16 +31,22 @@ const SKEW = 12
 const COLOR_RAINBOW =
   'linear-gradient(135deg, #ff4d6d 0%, #ff9f1c 22%, #ffd60a 40%, #2ec4b6 58%, #4cc9f0 76%, #7b2cbf 100%)'
 
+function rgbCss(c: { r: number; g: number; b: number }): string {
+  return `rgb(${c.r}, ${c.g}, ${c.b})`
+}
+
 function previewBg(mode: ThemeMode): string {
+  const light = rgbCss(STANDARD_THEME_COLORS.light.pageBg)
+  const dark = rgbCss(STANDARD_THEME_COLORS.dark.pageBg)
   switch (mode) {
     case 'light':
-      return '#eeeae4' // 実際のページ背景（body 上端）
+      return light
     case 'dark':
-      return '#2b2d31' // 実際のページ背景（body 上端）
+      return dark
     case 'oled':
-      return '#000000'
+      return rgbCss(STANDARD_THEME_COLORS.oled.pageBg)
     case 'system':
-      return 'linear-gradient(90deg, #2b2d31 0 50%, #eeeae4 50% 100%)'
+      return `linear-gradient(90deg, ${dark} 0 50%, ${light} 50% 100%)`
     case 'color':
       return COLOR_RAINBOW
   }

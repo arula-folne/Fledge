@@ -29,8 +29,8 @@ fn default_settings() -> Value {
       "seasonThemeId": null,
       "customThemeImageId": null,
       "customThemeHistory": [],
-      "themeColor": { "r": 255, "g": 255, "b": 255 },
-      "themeAccentColor": { "r": 91, "g": 164, "b": 217 },
+      "themeColor": { "r": 247, "g": 250, "b": 252 },
+      "themeAccentColor": { "r": 107, "g": 197, "b": 217 },
       "hardwareAcceleration": true,
       "sandboxEnabled": false,
       "minimizeOnLaunch": false,
@@ -284,7 +284,7 @@ impl SettingsStore {
         {
             obj.insert(
                 "themeAccentColor".into(),
-                json!({ "r": 91, "g": 164, "b": 217 }),
+                json!({ "r": 107, "g": 197, "b": 217 }),
             );
             dirty = true;
         }

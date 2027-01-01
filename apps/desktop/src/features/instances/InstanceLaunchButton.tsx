@@ -402,13 +402,18 @@ export function InstanceLaunchButton({
     size !== 'icon'
   const previewProgress = progressPreview && state !== 'preparing' && state !== 'launching'
   const showError = Boolean(errorDisplay)
-  const [errorOpen, setErrorOpen] = useState(false)
+  const storeErrorOpen = useLaunchStore(
+    (s) => s.errorProfileId === instanceId && s.errorDialogOpen,
+  )
+  const openErrorDialog = useLaunchStore((s) => s.openErrorDialog)
+  const dismissErrorDialog = useLaunchStore((s) => s.dismissErrorDialog)
+  const [previewErrorOpen, setPreviewErrorOpen] = useState(false)
+  const previewError = Boolean(previewErrorKey)
+  const errorOpen = previewError ? previewErrorOpen : storeErrorOpen
 
-  // 新しいエラーが出たら中央ダイアログを自動表示（はみ出し防止・可読性）
   useEffect(() => {
-    if (showError) setErrorOpen(true)
-    else setErrorOpen(false)
-  }, [showError, displayErrorKey, displayErrorDetail])
+    setPreviewErrorOpen(previewError)
+  }, [previewError])
 
   // スタートボタン（icon/sm は size-10）の約 2/3
   const errorBtnClass =
@@ -432,19 +437,30 @@ export function InstanceLaunchButton({
         aria-expanded={errorOpen}
         onClick={(e: ReactMouseEvent) => {
           stop(e)
-          setErrorOpen(true)
+          if (previewError) setPreviewErrorOpen(true)
+          else openErrorDialog()
         }}
       >
         <IconAlertCircle size={errorIconSize} stroke={2} aria-hidden />
       </button>
       <Dialog
         open={errorOpen}
-        onClose={() => setErrorOpen(false)}
+        onClose={() => {
+          if (previewError) setPreviewErrorOpen(false)
+          else dismissErrorDialog()
+        }}
         title={t('launch.error.title')}
         size="md"
         scrollable
         footer={
-          <Button type="button" variant="primary" onClick={() => setErrorOpen(false)}>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => {
+              if (previewError) setPreviewErrorOpen(false)
+              else dismissErrorDialog()
+            }}
+          >
             {t('common.close')}
           </Button>
         }

@@ -15,22 +15,26 @@
 }
 
 :root {
-  --color-bg: #e8e4de;
-  --color-surface: #f8f6f2;
-  --color-input: #fcfbf8;
-  --color-border: #d2cdc6;
-  --color-text: #2c2a27;
-  --color-text-muted: #6e6a64;
-  --color-accent: #5fa0c4;
-  --color-accent-soft: #eee9e2;
+  /* シアン寄りとホワイト寄りの中間。実テーマは theme.ts が上書き */
+  --color-bg: #f3f7fa;
+  --color-surface: #ffffff;
+  --color-input: #ffffff;
+  --color-border: #d9e4eb;
+  --color-text: #303b46;
+  --color-text-muted: #5a6876;
+  --color-accent: #6bc5d9;
+  --color-accent-soft: #e5f0f4;
   /* テーマ切替のフェード（CSS 変数・色・背景） */
-  --color-selection: #5fa0c4;
-  --color-selection-soft: color-mix(in srgb, #5fa0c4 28%, transparent);
-  --color-on-selection: #f8f6f2;
-  --color-hover: rgba(44, 42, 39, 0.07);
-  --color-on-accent: #f8f6f2;
-  --color-scrollbar: #b4aea6;
-  --color-zebra: #f0ece6;
+  --color-selection: #6bc5d9;
+  --color-selection-soft: color-mix(in srgb, #6bc5d9 28%, transparent);
+  --color-on-selection: #111923;
+  --color-hover: rgba(48, 59, 70, 0.065);
+  --color-on-accent: #111923;
+  --color-scrollbar: #b2c2ce;
+  --color-zebra: #eef4f8;
+  --shadow-soft: 0 1px 0 rgba(17, 25, 35, 0.03), 0 8px 24px rgba(51, 137, 184, 0.06);
+  --shadow-card: 0 1px 0 rgba(17, 25, 35, 0.04), 0 12px 32px rgba(51, 137, 184, 0.08);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --color-danger: #e05c5c;
   --color-success: #4aaf7a;
   --color-version-release: #3d9a6a;
@@ -51,7 +55,7 @@
   --color-nav-gallery: #c45c7a;
   --color-nav-skin: #5b7fd6;
   --color-nav-settings: #6e7f96;
-  --color-menu-adjustments: #5fa0c4;
+  --color-menu-adjustments: #6bc5d9;
   --color-menu-language: #3d8fa6;
   --color-menu-theme: #c45c7a;
   --color-menu-launch: #3d9a6a;
@@ -148,7 +152,10 @@ body,
 }
 
 body {
-  background: linear-gradient(180deg, #e0dbd4 0%, #d0cbc3 100%);
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -8%, rgba(107, 197, 217, 0.14), transparent 58%),
+    radial-gradient(ellipse 70% 40% at 100% 0%, rgba(51, 137, 184, 0.045), transparent 55%),
+    linear-gradient(180deg, #f7fafc 0%, #eef4f8 100%);
   color: var(--color-text);
   /* UI 縺ｮ繧ｿ繧､繝医Ν繝ｻ繝倥ャ繝繝ｼ縺ｯ繝繝悶Ν繧ｯ繝ｪ繝・け驕ｸ謚槭＆縺帙↑縺・*/
   user-select: none;

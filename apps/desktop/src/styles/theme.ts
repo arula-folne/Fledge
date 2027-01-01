@@ -66,28 +66,30 @@ export type ThemeTokens = {
  * 標準ライト／ダーク／OLED の実色。
  * - `bg` / `surface`: CSS 変数（パネル等）
  * - `pageBg`: 実際のページ背景（body グラデ上端）。カラープリセットはこの色を使う
+ * - ライト／ダークは folne-website（Futuristic Minimalism: #6BC5D9 / #3389B8）に寄せる
  */
 export const STANDARD_THEME_COLORS = {
   light: {
-    bg: { r: 232, g: 228, b: 222 }, // #e8e4de --color-bg
-    pageBg: { r: 238, g: 234, b: 228 }, // #eeeae4 body 上端（見える背景）
-    pageBgBottom: { r: 228, g: 224, b: 218 }, // #e4e0da
-    surface: { r: 248, g: 246, b: 242 }, // #f8f6f2
-    accent: { r: 95, g: 160, b: 196 }, // #5fa0c4
+    // シアン寄りとホワイト寄りの中間（面は純白）
+    bg: { r: 243, g: 247, b: 250 }, // #f3f7fa --color-bg
+    pageBg: { r: 247, g: 250, b: 252 }, // #f7fafc body 上端
+    pageBgBottom: { r: 238, g: 244, b: 248 }, // #eef4f8
+    surface: { r: 255, g: 255, b: 255 }, // #ffffff
+    accent: { r: 107, g: 197, b: 217 }, // #6bc5d9
   },
   dark: {
-    bg: { r: 30, g: 31, b: 34 }, // #1e1f22 --color-bg
-    pageBg: { r: 43, g: 45, b: 49 }, // #2b2d31 body 上端（見える背景）
-    pageBgBottom: { r: 30, g: 31, b: 34 }, // #1e1f22
-    surface: { r: 49, g: 51, b: 56 }, // #313338
-    accent: { r: 95, g: 160, b: 196 }, // #5fa0c4
+    bg: { r: 22, g: 32, b: 44 }, // #16202c --color-bg
+    pageBg: { r: 17, g: 25, b: 35 }, // #111923 body 上端
+    pageBgBottom: { r: 12, g: 18, b: 25 }, // #0c1219
+    surface: { r: 26, g: 37, b: 51 }, // #1a2533
+    accent: { r: 107, g: 197, b: 217 }, // #6bc5d9
   },
   oled: {
     bg: { r: 0, g: 0, b: 0 },
     pageBg: { r: 0, g: 0, b: 0 },
     pageBgBottom: { r: 0, g: 0, b: 0 },
     surface: { r: 18, g: 18, b: 18 }, // #121212
-    accent: { r: 142, g: 200, b: 239 }, // #8ec8ef
+    accent: { r: 142, g: 212, b: 230 }, // #8ed4e6
   },
 } as const
 
@@ -98,44 +100,63 @@ function sameThemeRgb(
   return a.r === b.r && a.g === b.g && a.b === b.b
 }
 
+/** folne-website 風の放射グラデ＋ベース色（body 背景） */
+function folneBodyBg(pageBg: string, pageBgBottom: string, accentGlow: string, spot: string): string {
+  return [
+    `radial-gradient(ellipse 80% 50% at 50% -8%, ${accentGlow}, transparent 58%)`,
+    `radial-gradient(ellipse 70% 40% at 100% 0%, ${spot}, transparent 55%)`,
+    `linear-gradient(180deg, ${pageBg} 0%, ${pageBgBottom} 100%)`,
+  ].join(', ')
+}
+
 function tokensForLight(): ThemeTokens {
   const { bg, pageBg, pageBgBottom, surface, accent } = STANDARD_THEME_COLORS.light
   return {
     bg: rgbCss(bg),
     surface: rgbCss(surface),
-    input: '#fcfbf8',
-    border: '#d2cdc6',
-    text: '#2c2a27',
-    textMuted: '#6e6a64',
+    input: '#ffffff',
+    border: '#d9e4eb',
+    text: '#303b46',
+    textMuted: '#5a6876',
     accent: rgbCss(accent),
-    accentSoft: '#eee9e2',
-    hover: 'rgba(44, 42, 39, 0.07)',
-    onAccent: '#f8f6f2',
-    scrollbar: '#b4aea6',
-    zebra: '#f0ece6',
+    accentSoft: '#e5f0f4',
+    hover: 'rgba(48, 59, 70, 0.065)',
+    onAccent: '#111923',
+    scrollbar: '#b2c2ce',
+    zebra: '#eef4f8',
     scheme: 'light',
-    bodyBg: `linear-gradient(180deg, ${rgbCss(pageBg)} 0%, ${rgbCss(pageBgBottom)} 100%)`,
+    bodyBg: folneBodyBg(
+      rgbCss(pageBg),
+      rgbCss(pageBgBottom),
+      'rgba(107, 197, 217, 0.14)',
+      'rgba(51, 137, 184, 0.045)',
+    ),
   }
 }
 
-/** Discord ダークに近いニュートラル階層（#1e1f22 / #2b2d31 / #313338） */
+/** folne-website ダーク（#111923 / #1a2533） */
 function tokensForDark(): ThemeTokens {
   const { bg, pageBg, pageBgBottom, surface, accent } = STANDARD_THEME_COLORS.dark
   return {
     bg: rgbCss(bg),
     surface: rgbCss(surface),
     input: rgbCss(bg),
-    border: '#3f4147',
-    text: '#dbdee1',
-    textMuted: '#949ba4',
+    border: '#2c3b4c',
+    text: '#eef5f8',
+    textMuted: '#b7c7d2',
     accent: rgbCss(accent),
-    accentSoft: '#2a3640',
-    hover: 'rgba(79, 84, 92, 0.32)',
-    onAccent: '#f8f6f2',
-    scrollbar: '#1a1b1e',
+    accentSoft: '#243342',
+    hover: 'rgba(220, 234, 240, 0.08)',
+    onAccent: '#111923',
+    scrollbar: '#1a2533',
     zebra: rgbCss(pageBg),
     scheme: 'dark',
-    bodyBg: `linear-gradient(180deg, ${rgbCss(pageBg)} 0%, ${rgbCss(pageBgBottom)} 100%)`,
+    bodyBg: folneBodyBg(
+      rgbCss(pageBg),
+      rgbCss(pageBgBottom),
+      'rgba(107, 197, 217, 0.1)',
+      'rgba(107, 197, 217, 0.05)',
+    ),
   }
 }
 
@@ -174,7 +195,9 @@ function tokensForColor(
   const oled = STANDARD_THEME_COLORS.oled
   if (
     sameThemeRgb(accentIn, light.accent) &&
-    (sameThemeRgb(base, light.pageBg) || sameThemeRgb(base, light.bg))
+    (sameThemeRgb(base, light.pageBg) ||
+      sameThemeRgb(base, light.bg) ||
+      sameThemeRgb(base, { r: 255, g: 255, b: 255 }))
   ) {
     return tokensForLight()
   }
@@ -270,6 +293,25 @@ export function applyTokens(tokens: ThemeTokens): void {
   )
   root.style.setProperty('--color-scrollbar', tokens.scrollbar)
   root.style.setProperty('--color-zebra', tokens.zebra)
+  if (tokens.scheme === 'dark') {
+    root.style.setProperty(
+      '--shadow-soft',
+      '0 1px 0 rgba(0, 0, 0, 0.28), 0 10px 24px rgba(0, 0, 0, 0.28)',
+    )
+    root.style.setProperty(
+      '--shadow-card',
+      '0 1px 0 rgba(0, 0, 0, 0.32), 0 14px 32px rgba(0, 0, 0, 0.34)',
+    )
+  } else {
+    root.style.setProperty(
+      '--shadow-soft',
+      '0 1px 0 rgba(17, 25, 35, 0.03), 0 8px 24px rgba(51, 137, 184, 0.06)',
+    )
+    root.style.setProperty(
+      '--shadow-card',
+      '0 1px 0 rgba(17, 25, 35, 0.04), 0 12px 32px rgba(51, 137, 184, 0.08)',
+    )
+  }
   root.style.setProperty('color-scheme', tokens.scheme)
   root.style.color = tokens.text
   document.body.style.background = tokens.bodyBg

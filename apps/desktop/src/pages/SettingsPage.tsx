@@ -1176,8 +1176,8 @@ export default function SettingsPage() {
                                 />
                                 <ThemeColorPicker
                                   value={{
-                                    base: settings.themeColor ?? { r: 255, g: 255, b: 255 },
-                                    accent: settings.themeAccentColor ?? { r: 91, g: 164, b: 217 },
+                                    base: settings.themeColor ?? { r: 247, g: 250, b: 252 },
+                                    accent: settings.themeAccentColor ?? { r: 107, g: 197, b: 217 },
                                   }}
                                   disabled={
                                     !(

@@ -296,7 +296,9 @@ export function AppShell() {
           data-fledge-tutorial="tutorial-sidebar"
           className={[
             'season-shell-panel flex shrink-0 flex-col border-r border-[var(--color-border)] py-2 transition-[width] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-            illustrated ? '' : 'bg-[var(--color-surface)]/90',
+            illustrated
+              ? ''
+              : 'bg-[color-mix(in_srgb,var(--color-surface)_78%,transparent)] shadow-[var(--shadow-soft)] backdrop-blur-[16px] backdrop-saturate-[1.1]',
             collapsed ? 'w-14 items-center px-1.5' : 'w-44 px-2',
           ].join(' ')}
           style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
@@ -398,7 +400,9 @@ export function AppShell() {
             data-tauri-drag-region
             className={[
               'season-shell-panel relative z-20 flex h-[3.75rem] shrink-0 items-center gap-2 overflow-x-clip border-b border-[var(--color-border)] px-3',
-              illustrated ? '' : 'bg-[var(--color-surface)]/70',
+              illustrated
+                ? ''
+                : 'bg-[color-mix(in_srgb,var(--color-surface)_72%,transparent)] shadow-[var(--shadow-soft)] backdrop-blur-[16px] backdrop-saturate-[1.1]',
             ].join(' ')}
             style={{ WebkitAppRegion: 'drag' } as CSSProperties}
           >
